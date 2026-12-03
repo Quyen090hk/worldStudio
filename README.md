@@ -113,6 +113,3 @@ This is intentionally a browser-only, single-user workspace. It does not claim
 real-time collaboration, cloud synchronization, authentication, or server-side
 conflict resolution. Those capabilities would require a different persistence
 and authorization architecture rather than another client-side store.
-
-For a concise project walkthrough and interview discussion points, see
-[面试讲解提纲](docs/INTERVIEW_NOTES.zh-CN.md).
