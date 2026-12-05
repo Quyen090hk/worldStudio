@@ -1,3 +1,4 @@
+/** 从 HTML 内容中提取所有指向 `/entries/:id` 的内部链接词条 ID 集合。 */
 export function getReferencedEntryIds(content: string) {
   const ids = new Set<string>();
   const linkPattern = /href\s*=\s*(["'])\/entries\/([^"'?#]+)(?:[?#][^"']*)?\1/giu;

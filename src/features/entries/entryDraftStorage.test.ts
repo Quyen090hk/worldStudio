@@ -4,8 +4,10 @@ import { readEntryDraft, writeEntryDraft } from "./entryDraftStorage";
 
 describe("entry draft storage", () => {
   it("keeps the latest recoverable draft independently from the entry store", async () => {
-    await writeEntryDraft("draft-test-entry", "<p>First version</p>");
-    await writeEntryDraft("draft-test-entry", "<p>Latest version</p>");
+    await Promise.all([
+      writeEntryDraft("draft-test-entry", "<p>First version</p>"),
+      writeEntryDraft("draft-test-entry", "<p>Latest version</p>"),
+    ]);
 
     const draft = await readEntryDraft("draft-test-entry");
     expect(draft).toMatchObject({

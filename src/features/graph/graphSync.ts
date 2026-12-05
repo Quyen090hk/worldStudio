@@ -7,10 +7,12 @@ import type {
 const TRANSITION_MS = 220;
 const STRUCTURAL_CLASSES = ["directed", "dashed", "focus"];
 
+/** 判断元素定义是否为包含源节点和目标节点的边。 */
 function isEdgeDefinition(definition: ElementDefinition) {
   return Boolean(definition.data.source && definition.data.target);
 }
 
+/** 将元素定义中的类名规范化为类名集合。 */
 function definitionClasses(definition: ElementDefinition) {
   const value = definition.classes;
   const classes = Array.isArray(value)
@@ -21,12 +23,14 @@ function definitionClasses(definition: ElementDefinition) {
   return new Set(classes.filter(Boolean));
 }
 
+/** 将元素定义中的类名列表或字符串统一格式化为空格分隔字符串。 */
 function classesAsString(definition: ElementDefinition) {
   return Array.isArray(definition.classes)
     ? definition.classes.join(" ")
     : (definition.classes ?? "");
 }
 
+/** 增量更新已有图谱元素的非拓扑数据字段与结构类样式。 */
 function updateElement(
   element: SingularElementReturnValue,
   definition: ElementDefinition,
@@ -41,6 +45,7 @@ function updateElement(
   });
 }
 
+/** 根据节点 ID 计算确定性的极坐标偏移量，避免新节点重叠。 */
 function hashOffset(id: string) {
   let hash = 0;
   for (let index = 0; index < id.length; index += 1) {
@@ -51,6 +56,7 @@ function hashOffset(id: string) {
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
 }
 
+/** 根据相邻节点的质心（无相邻节点时取画布中心）为新增节点计算初始位置。 */
 function positionNearNeighbors(
   graph: Core,
   nodeId: string,
@@ -86,7 +92,7 @@ export type GraphSyncController = {
   destroy: () => void;
 };
 
-/** Incrementally reconciles graph elements without touching camera or positions. */
+/** 创建图谱元素增量同步控制器，在不重置相机和已有节点位置的前提下协调增删改。 */
 export function createGraphSync(
   graph: Core,
   onStructureChanged: () => void,
@@ -95,12 +101,14 @@ export function createGraphSync(
   let desiredIds = new Set<string>();
   let enterFrame = 0;
 
+  /** 取消指定元素的延迟移除定时器。 */
   function cancelRemoval(id: string) {
     const timer = removalTimers.get(id);
     if (timer !== undefined) window.clearTimeout(timer);
     removalTimers.delete(id);
   }
 
+  /** 将当前图谱元素与目标定义列表进行增量对齐，处理进入与退出过渡动画。 */
   function sync(definitions: ElementDefinition[]) {
     const desired = new Map(
       definitions.map((definition) => [String(definition.data.id), definition]),

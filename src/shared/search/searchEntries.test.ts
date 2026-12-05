@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Entry } from "../../features/entries/types";
-import { getEntrySearchExcerpt, searchEntries } from "./searchEntries";
+import { getEntrySearchExcerpt, getEntrySearchText, searchEntries } from "./searchEntries";
 
 const entries: Entry[] = [
   {
@@ -55,5 +55,24 @@ describe("searchEntries", () => {
   it("returns a readable excerpt around a body match", () => {
     expect(getEntrySearchExcerpt(entries[0], "sealed")).toContain("sealed rooms");
     expect(getEntrySearchExcerpt(entries[0], "library")).toBe("A quiet library.");
+  });
+
+  it("searches the visible text of structured editor documents without indexing metadata", () => {
+    const structured = {
+      ...entries[0],
+      id: "structured",
+      content: JSON.stringify({
+        format: "tiptap",
+        version: 1,
+        document: { type: "doc", content: [{ type: "paragraph", content: [
+          { type: "text", text: "Ash" }, { type: "text", text: "en mountains" },
+        ] }] },
+        html: "<p>Ashen mountains</p>",
+      }),
+    };
+    expect(getEntrySearchText(structured)).toBe("Ashen mountains");
+    expect(searchEntries([structured], "tiptap")).toEqual([]);
+    expect(searchEntries([structured], "ashen mountains")).toHaveLength(1);
+    expect(getEntrySearchExcerpt(structured, "mountains")).toBe("Ashen mountains");
   });
 });

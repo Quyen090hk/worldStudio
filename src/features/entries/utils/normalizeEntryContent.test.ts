@@ -21,4 +21,10 @@ describe("normalizeEntryContent", () => {
     expect(normalizeEntryContent(undefined)).toBe("");
     expect(normalizeEntryContent({ unexpected: true })).toBe("");
   });
+
+  it("sanitizes untrusted html object payloads", () => {
+    const clean = normalizeEntryContent({ html: '<p><img src="x" onerror="alert(1)">Safe</p>' });
+    expect(clean).toBe("<p>Safe</p>");
+    expect(clean).not.toContain("onerror");
+  });
 });

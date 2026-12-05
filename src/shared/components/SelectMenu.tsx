@@ -8,6 +8,7 @@ export type SelectMenuOption<T extends string> = {
   disabled?: boolean;
 };
 
+/** 通用无障碍下拉选择菜单组件，支持 Portal 浮层定位及键盘焦点导航。 */
 export function SelectMenu<T extends string>({
   value,
   options,
@@ -40,17 +41,20 @@ export function SelectMenu<T extends string>({
     const availableBelow = window.innerHeight - rect.bottom - gap - 12;
     const availableAbove = rect.top - gap - 12;
     const openAbove = availableBelow < 180 && availableAbove > availableBelow;
-    const maxHeight = Math.max(120, Math.min(320, openAbove ? availableAbove : availableBelow));
+    const maxHeight = Math.max(40, Math.min(320, openAbove ? availableAbove : availableBelow));
+    const height = Math.min(maxHeight, listRef.current?.scrollHeight ?? maxHeight);
+    const width = Math.min(rect.width, window.innerWidth - 24);
     setPosition({
-      top: openAbove ? Math.max(12, rect.top - maxHeight - gap) : rect.bottom + gap,
-      left: Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - rect.width - 12)),
-      width: rect.width,
+      top: openAbove ? Math.max(12, rect.top - height - gap) : rect.bottom + gap,
+      left: Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - width - 12)),
+      width,
       maxHeight,
     });
   }, []);
 
   useEffect(() => {
     if (!open) return;
+    /** 点击触发器与选项浮层之外时关闭下拉菜单。 */
     const closeOutside = (event: PointerEvent) => {
       const target = event.target as Node;
       if (!rootRef.current?.contains(target) && !listRef.current?.contains(target)) setOpen(false);
@@ -72,9 +76,14 @@ export function SelectMenu<T extends string>({
 
   useEffect(() => {
     if (!open) return;
-    requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>(`[data-value="${CSS.escape(value)}"]`)?.focus());
+    const frame = requestAnimationFrame(() => {
+      const selected = listRef.current?.querySelector<HTMLElement>(`[data-value="${CSS.escape(value)}"]:not([disabled])`);
+      (selected ?? listRef.current?.querySelector<HTMLElement>('[role="option"]:not([disabled])'))?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
   }, [open, value]);
 
+  /** 按给定方向在可用选项之间循环移动键盘焦点。 */
   function moveFocus(direction: 1 | -1) {
     const items = Array.from(listRef.current?.querySelectorAll<HTMLElement>('[role="option"]:not([aria-disabled="true"])') ?? []);
     if (!items.length) return;
@@ -98,7 +107,7 @@ export function SelectMenu<T extends string>({
           setOpen(true);
         }
       }}
-      className={`ws-input flex h-full min-h-10 w-full items-center justify-between gap-3 rounded-xl px-3 text-left text-sm ${buttonClassName}`}
+      className={`ws-input ws-select-trigger flex h-full w-full items-center justify-between gap-3 px-3 text-left text-sm ${buttonClassName}`}
     >
       <span className="min-w-0 flex-1 truncate">{selected?.label}</span>
       <ChevronDown size={14} className={`shrink-0 text-[var(--text-faint)] transition-transform ${open ? "rotate-180" : ""}`} />
@@ -112,11 +121,18 @@ export function SelectMenu<T extends string>({
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
           moveFocus(event.key === "ArrowDown" ? 1 : -1);
+        } else if (event.key === "Home" || event.key === "End") {
+          event.preventDefault();
+          const items = listRef.current?.querySelectorAll<HTMLElement>('[role="option"]:not([disabled])');
+          items?.[event.key === "Home" ? 0 : items.length - 1]?.focus();
         } else if (event.key === "Escape") {
           event.preventDefault();
           setOpen(false);
           triggerRef.current?.focus();
-        } else if (event.key === "Tab") setOpen(false);
+        } else if (event.key === "Tab") {
+          setOpen(false);
+          triggerRef.current?.focus();
+        }
       }}
       className="ws-dropdown-surface ws-popover-enter fixed z-[150] overflow-y-auto p-1.5"
       style={{ top: position.top, left: position.left, width: position.width, maxHeight: position.maxHeight }}

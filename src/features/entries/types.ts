@@ -1,3 +1,5 @@
+import type { HolographicCard } from "./holographicCard";
+
 export type EntryType =
   | "Character"
   | "Location"
@@ -20,6 +22,7 @@ export type EntryProperty = {
 };
 
 export type EntryMedia = {
+  holographicCard?: HolographicCard;
   primaryAssetId?: string;
   bannerAssetId?: string;
   galleryAssetIds?: string[];

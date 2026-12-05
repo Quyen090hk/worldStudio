@@ -40,6 +40,7 @@ export const propertySuggestions: Partial<Record<EntryType, PropertySuggestion[]
   ],
 };
 
+/** 判断词条属性值是否非空（数组长度大于 0 或字符串去除空白后非空）。 */
 export function hasPropertyValue(value: string | string[]) {
   return Array.isArray(value) ? value.length > 0 : value.trim().length > 0;
 }

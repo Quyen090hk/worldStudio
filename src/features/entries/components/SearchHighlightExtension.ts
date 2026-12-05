@@ -11,6 +11,7 @@ const searchHighlightKey = new PluginKey<DecorationSet>("documentSearchHighlight
 
 export const SearchHighlightExtension = Extension.create({
   name: "documentSearchHighlights",
+  /** 注册设置文档搜索高亮匹配项与当前激活索引的编辑器命令 */
   addCommands() {
     return {
       setSearchHighlights:
@@ -21,12 +22,14 @@ export const SearchHighlightExtension = Extension.create({
         },
     };
   },
+  /** 注册维护文档搜索高亮装饰集合的 ProseMirror 插件 */
   addProseMirrorPlugins() {
     return [
       new Plugin<DecorationSet>({
         key: searchHighlightKey,
         state: {
           init: () => DecorationSet.empty,
+          /** 根据事务元信息重建高亮装饰，或随文档变更映射既有高亮位置 */
           apply(transaction, previous) {
             const value = transaction.getMeta(searchHighlightKey) as
               | SearchHighlightMeta
@@ -46,6 +49,7 @@ export const SearchHighlightExtension = Extension.create({
           },
         },
         props: {
+          /** 返回当前编辑器状态下的搜索高亮装饰集合 */
           decorations(state) {
             return searchHighlightKey.getState(state) ?? DecorationSet.empty;
           },

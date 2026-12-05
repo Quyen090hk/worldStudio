@@ -19,8 +19,8 @@ type EditorExtensionOptions = {
 };
 
 /**
- * The document schema lives in one stable module so UI refactors cannot
- * accidentally change which nodes an existing entry can load.
+ * 文档 schema 集中在单一稳定模块中，避免 UI 重构意外改变既有条目可加载的节点类型；
+ * 创建并配置富文本编辑器的全部 Tiptap 扩展列表。
  */
 export function createEditorExtensions({
   placeholder,

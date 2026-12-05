@@ -1,5 +1,6 @@
 import { useOpeningQuotes } from "../../../shared/opening/useOpeningQuotes";
 
+/** 渲染手稿工作区顶部的开篇题记引文组件。 */
 export function ManuscriptEpigraph() {
   const { quote } = useOpeningQuotes();
   return <figure data-opening-quote-target data-manuscript-epigraph className="opening-quote-shared mb-4 flex min-h-8 items-baseline justify-center gap-x-3 px-4 text-center text-[var(--text-faint)]">

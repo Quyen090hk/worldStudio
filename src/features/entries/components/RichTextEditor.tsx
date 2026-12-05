@@ -1,4 +1,4 @@
-import { EditorContent } from "@tiptap/react";
+import { EditorContent, type Editor } from "@tiptap/react";
 import { Highlighter, Image as ImageIcon, List, ListChecks, ListOrdered, Pilcrow, Quote, SeparatorHorizontal, ShieldAlert, Table2 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 
@@ -27,9 +27,10 @@ const DocumentOutline = lazy(() => import("./DocumentOutline").then((module) => 
   default: module.DocumentOutline,
 })));
 
-type RichTextEditorProps = { value: string; onChange?: (value: string) => void; editable?: boolean; placeholder?: string; referenceEntries?: ReferenceEntry[]; entryType?: EntryType };
+type RichTextEditorProps = { value: string; onChange?: (value: string) => void; editable?: boolean; placeholder?: string; referenceEntries?: ReferenceEntry[]; entryType?: EntryType; onAiAssist?: (editor: Editor) => void; aiAssistLabel?: string };
 
-export function RichTextEditor({ value, onChange, editable = true, placeholder = "Write your lore notes...", referenceEntries = [], entryType }: RichTextEditorProps) {
+/** 富文本编辑器主组件，集成工具栏、斜杠命令、条目引用、世界观块、查找替换与大纲 */
+export function RichTextEditor({ value, onChange, editable = true, placeholder = "Write your lore notes...", referenceEntries = [], entryType, onAiAssist, aiAssistLabel }: RichTextEditorProps) {
   const { t } = useI18n();
   const [findOpen, setFindOpen] = useState(false);
   const [assetPickerOpen, setAssetPickerOpen] = useState(false);
@@ -47,6 +48,7 @@ export function RichTextEditor({ value, onChange, editable = true, placeholder =
 
   useEffect(() => {
     if (!editor || editor.isDestroyed || !editable) return;
+    /** 监听 Ctrl/Cmd+F 快捷键以打开文档内查找替换面板 */
     const openFind = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === "f" && editor.isFocused) { event.preventDefault(); setFindOpen(true); }
     };
@@ -90,7 +92,7 @@ export function RichTextEditor({ value, onChange, editable = true, placeholder =
   return <div className="rich-text-editor">
     {editable ? <EditorSlashMenu editor={editor} /> : null}
     {editable && referenceEntries.length ? <EntryReferenceMenu editor={editor} entries={referenceEntries} /> : null}
-    <EditorBubbleMenu editor={editor} />
+    <EditorBubbleMenu editor={editor} onAiAssist={onAiAssist} aiAssistLabel={aiAssistLabel} />
     {editable ? <Suspense fallback={null}><EditorWorldBlockMenu editor={editor} /></Suspense> : null}
     {editable ? <EditorMainToolbar editor={editor} insertOpen={insertOpen} findOpen={findOpen} onToggleInsert={() => { setInsertOpen((open) => !open); setFindOpen(false); }} onToggleFind={() => { setFindOpen((open) => !open); setInsertOpen(false); }} /> : null}
     {editable && insertOpen ? <EditorInsertPanel actions={insertActions} onClose={() => setInsertOpen(false)} /> : null}

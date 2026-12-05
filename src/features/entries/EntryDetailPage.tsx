@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock3,
+  Copy,
   FileText,
   GitBranch,
   History,
@@ -39,19 +40,21 @@ import { useCanvasStore } from "../canvas/stores/useCanvasStore";
 import { EntryGallery, EntryHeroMedia } from "./components/EntryMediaView";
 import { EntryPropertiesView } from "./components/EntryPropertiesView";
 import { readEntryDraft, writeEntryDraft } from "./entryDraftStorage";
+import { waitForEntryStateWrites } from "./stores/normalizedEntryStateStorage";
 
-type SaveStatus = "idle" | "saving" | "saved" | "error";
+type SaveStatus = "idle" | "saving" | "draftSaved" | "saved" | "error";
 type PendingContentSave = { entryId: string; content: string };
 
+/** 将 HTML 片段解析为纯文本，用于字数与字符统计。 */
 function htmlToPlainText(html: string) {
   if (!html) return "";
-
-  const element = document.createElement("div");
-  element.innerHTML = html;
-
-  return element.textContent ?? "";
+  if (typeof DOMParser !== "undefined") {
+    return new DOMParser().parseFromString(html, "text/html").body.textContent ?? "";
+  }
+  return html.replace(/<[^>]+>/gu, " ");
 }
 
+/** 统计词条正文的字符数与中西文混合词数。 */
 function getWritingStats(html: string) {
   const text = htmlToPlainText(normalizeEntryContent(html)).trim();
 
@@ -67,6 +70,7 @@ function getWritingStats(html: string) {
   };
 }
 
+/** 词条详情页路由包装组件，通过 `key` 在切换词条时重置内部编辑状态。 */
 export function EntryDetailPage() {
   const { entryId } = useParams();
   return (
@@ -77,12 +81,15 @@ export function EntryDetailPage() {
   );
 }
 
+/** 词条详情页内容组件，负责正文阅读/富文本编辑、草稿恢复、历史版本与反向链接展示。 */
 function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
   const navigate = useNavigate();
   const { locale, t } = useI18n();
   const dialog = useSoftDialog();
+  const confirmDraftRecovery = dialog.confirm;
 
   const entries = useEntryStore((state) => state.entries);
+  const createEntry = useEntryStore((state) => state.createEntry);
   const openEditEntry = useEntryStore((state) => state.openEditEntry);
   const updateEntryContent = useEntryStore(
     (state) => state.updateEntryContent,
@@ -170,8 +177,10 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
     if (!currentEntryId) return;
     let cancelled = false;
     void readEntryDraft(currentEntryId).then(async (draft) => {
-      if (cancelled || !draft || draft.content === savedContent) return;
-      const restore = await dialog.confirm({
+      const savedEntry = useEntryStore.getState().entries.find((item) => item.id === currentEntryId);
+      if (cancelled || !draft || !savedEntry || draft.content === savedEntry.content) return;
+      if (Date.parse(draft.updatedAt) < Date.parse(savedEntry.updatedAt)) return;
+      const restore = await confirmDraftRecovery({
         message: t("entry.restoreDraftConfirm"),
         confirmLabel: t("entry.restoreDraft"),
       });
@@ -185,7 +194,7 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
       setIsEditingContent(true);
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [currentEntryId, dialog, savedContent, t]);
+  }, [confirmDraftRecovery, currentEntryId, t]);
 
   useEffect(() => {
     if (!currentEntryId) return;
@@ -203,8 +212,9 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
 
       updateEntryContent(pending.entryId, pending.content);
       pendingContentSaveRef.current = null;
-      const sequence = ++draftWriteSequenceRef.current;
-      void writeEntryDraft(pending.entryId, pending.content)
+      const sequence = draftWriteSequenceRef.current;
+      setSaveStatus("saving");
+      void waitForEntryStateWrites()
         .then(() => {
           if (draftWriteSequenceRef.current === sequence) setSaveStatus("saved");
         })
@@ -238,6 +248,7 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
   );
 
   useEffect(() => {
+    /** 将待保存的正文变更立即提交到 store 并写入草稿存储。 */
     function flushPending() {
       const pending = pendingContentSaveRef.current;
       if (!pending) return;
@@ -245,9 +256,11 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
       void writeEntryDraft(pending.entryId, pending.content);
       pendingContentSaveRef.current = null;
     }
+    /** 页面隐藏时刷新挂起的正文保存。 */
     function handleVisibility() {
       if (document.visibilityState === "hidden") flushPending();
     }
+    /** 浏览器标签页卸载前刷新挂起内容并阻止意外丢失未保存更改。 */
     function handleBeforeUnload(event: BeforeUnloadEvent) {
       if (!pendingContentSaveRef.current) return;
       flushPending();
@@ -261,6 +274,7 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
     };
   }, []);
 
+  /** 处理编辑器正文变更，更新草稿状态并异步写入本地草稿保护。 */
   function handleContentChange(content: string) {
     setDraftContent(content);
 
@@ -275,13 +289,16 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
     const sequence = ++draftWriteSequenceRef.current;
     void writeEntryDraft(entry.id, content)
       .then(() => {
-        if (draftWriteSequenceRef.current === sequence) setSaveStatus("saved");
+        if (draftWriteSequenceRef.current === sequence && pendingContentSaveRef.current?.content === content)
+          setSaveStatus("draftSaved");
       })
       .catch(() => {
-        if (draftWriteSequenceRef.current === sequence) setSaveStatus("error");
+        if (draftWriteSequenceRef.current === sequence && pendingContentSaveRef.current?.content === content)
+          setSaveStatus("error");
       });
   }
 
+  /** 创建编辑前版本快照并进入正文编辑模式。 */
   function startEditingContent() {
     if (!entry) return;
     createRevision(entry.id, entryContent);
@@ -290,6 +307,7 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
     setIsEditingContent(true);
   }
 
+  /** 确认后将词条正文恢复到指定的历史版本快照。 */
   async function handleRestoreRevision(revisionId: string) {
     if (!entry) return;
     const revision = entryRevisions.find((item) => item.id === revisionId);
@@ -300,17 +318,26 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
     setHistoryOpen(false);
   }
 
-  function finishEditingContent() {
+  /** 提交挂起的正文更改并等待持久化完成后退出编辑模式。 */
+  async function finishEditingContent() {
     const pending = pendingContentSaveRef.current;
     if (pending) {
       updateEntryContent(pending.entryId, pending.content);
       pendingContentSaveRef.current = null;
     }
-
-    setSaveStatus("saved");
-    setIsEditingContent(false);
+    const sequence = draftWriteSequenceRef.current;
+    setSaveStatus("saving");
+    try {
+      await waitForEntryStateWrites();
+      if (draftWriteSequenceRef.current !== sequence) return;
+      setSaveStatus("saved");
+      setIsEditingContent(false);
+    } catch {
+      if (draftWriteSequenceRef.current === sequence) setSaveStatus("error");
+    }
   }
 
+  /** 确认后级联删除当前词条并跳转回词条列表页。 */
   async function handleDelete() {
     if (!entry) return;
 
@@ -321,6 +348,33 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
       deleteEntryCascade(entry.id);
       navigate("/entries");
     }
+  }
+
+  /** 复制当前词条为新词条并跳转至副本详情页。 */
+  function handleDuplicate() {
+    if (!entry) return;
+    const id = createEntry({
+      title: `${entry.title} ${t("entries.copySuffix")}`,
+      type: entry.type,
+      summary: entry.summary,
+      content: entry.content,
+      tags: [...entry.tags],
+      ...(entry.properties ? { properties: structuredClone(entry.properties) } : {}),
+      ...(entry.media ? { media: structuredClone(entry.media) } : {}),
+    });
+    navigate(`/entries/${id}`);
+  }
+
+  /** 若画布中尚未存在当前词条卡片则新增卡片，随后跳转至画布页。 */
+  function handlePinToCanvas() {
+    if (!entry) return;
+    const canvasStore = useCanvasStore.getState();
+    const existing = canvasStore.cards.find((card) => card.kind === "entry" && card.entryId === entry.id);
+    if (!existing) {
+      const index = canvasStore.cards.length;
+      canvasStore.addEntryCard(entry.id, 120 + (index % 3) * 280, 120 + Math.floor(index / 3) * 220);
+    }
+    navigate("/canvas");
   }
 
   if (!entry) {
@@ -364,7 +418,25 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
           {t("entry.back")}
         </button>
 
-        <div className={isEditingContent ? "hidden" : "flex items-center gap-2"}>
+        <div className={isEditingContent ? "hidden" : "flex flex-wrap items-center gap-2"}>
+          <button
+            type="button"
+            onClick={handlePinToCanvas}
+            className="ws-button-secondary flex h-10 items-center gap-2 rounded-full px-4 text-sm font-semibold"
+          >
+            <LayoutDashboard size={15} strokeWidth={1.75} />
+            {t("entries.pinToCanvas")}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate(`/timeline?newFor=${entry.id}`)}
+            className="ws-button-secondary flex h-10 items-center gap-2 rounded-full px-4 text-sm font-semibold"
+          >
+            <CalendarRange size={15} strokeWidth={1.75} />
+            {t("entries.recordOnTimeline")}
+          </button>
+
           <button
             type="button"
             onClick={() => openEditEntry(entry.id)}
@@ -372,6 +444,15 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
           >
             <Pencil size={16} strokeWidth={1.75} />
             {t("entry.quickEdit")}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDuplicate}
+            className="ws-button-secondary flex h-10 items-center gap-2 rounded-full px-4 text-sm font-semibold"
+          >
+            <Copy size={15} strokeWidth={1.75} />
+            {t("entries.duplicate")}
           </button>
 
           <button
@@ -474,6 +555,11 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
                       <Clock3 size={15} strokeWidth={1.8} />
                       {t("entry.saveFailed")}
                     </>
+                  ) : saveStatus === "draftSaved" ? (
+                    <>
+                      <Clock3 size={15} strokeWidth={1.8} />
+                      {t("entry.draftProtected")}
+                    </>
                   ) : (
                     <>
                       <CheckCircle2 size={15} strokeWidth={1.8} />
@@ -502,7 +588,7 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
                 type="button"
                 onClick={() =>
                   isEditingContent
-                    ? finishEditingContent()
+                    ? void finishEditingContent()
                     : startEditingContent()
                 }
                 className="ws-button-secondary flex h-10 items-center gap-2 rounded-full px-4 text-sm font-semibold"

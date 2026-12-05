@@ -4,6 +4,7 @@ import { useI18n } from "../../../shared/i18n";
 import { addAssetFile } from "../actions/assetActions";
 import { useAssetStore } from "../stores/useAssetStore";
 import { AssetThumbnail } from "./AssetThumbnail";
+import { isTopmostModal, lockBodyScroll, trapModalFocus } from "../../../shared/components/modalFocus";
 
 type AssetPickerProps = {
   open: boolean;
@@ -13,6 +14,7 @@ type AssetPickerProps = {
   onClose: () => void;
 };
 
+/** 图片资源选择器弹窗组件，支持搜索、上传与单选或多选图片资源。 */
 export function AssetPicker({
   open,
   multiple = false,
@@ -46,40 +48,30 @@ export function AssetPicker({
   useEffect(() => {
     if (!open) return;
     previousFocusRef.current = document.activeElement as HTMLElement | null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const unlockScroll = lockBodyScroll();
     const frame = window.requestAnimationFrame(() => searchRef.current?.focus());
+    /** 处理弹窗键盘事件，支持 Escape 关闭及模态焦点限制。 */
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !isTopmostModal(dialogRef.current)) return;
       if (event.key === "Escape") {
+        event.preventDefault();
         closeRef.current();
         return;
       }
-      if (event.key !== "Tab") return;
-      const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      );
-      if (!focusable?.length) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
+      trapModalFocus(event, dialogRef.current);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.cancelAnimationFrame(frame);
       window.removeEventListener("keydown", onKeyDown);
-      document.body.style.overflow = previousOverflow;
+      unlockScroll();
       window.requestAnimationFrame(() => previousFocusRef.current?.focus({ preventScroll: true }));
     };
   }, [open]);
 
   if (!open) return null;
 
+  /** 上传用户选择的图片文件并自动选中或加入多选列表。 */
   async function upload(files: FileList | null) {
     if (!files?.length) return;
     setUploading(true);
@@ -107,6 +99,7 @@ export function AssetPicker({
     }
   }
 
+  /** 处理资源卡片点击，在单选模式下立即确认或在多选模式下切换选中状态。 */
   function choose(id: string) {
     if (!multiple) {
       onSelect([id]);
@@ -149,10 +142,10 @@ export function AssetPicker({
         <div className="flex gap-2 border-b border-[var(--border)] p-3 sm:p-4">
           <label className="ws-input flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl px-3">
             <Search size={15} />
-            <input ref={searchRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)} className="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder={t("common.search")} />
+            <input ref={searchRef} type="search" aria-label={t("common.search")} value={query} onChange={(event) => setQuery(event.target.value)} className="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder={t("common.search")} />
           </label>
           <input ref={inputRef} type="file" accept="image/*" multiple={multiple} className="hidden" onChange={(event) => void upload(event.target.files)} />
-          <button type="button" disabled={uploading} onClick={() => inputRef.current?.click()} className="ws-button-secondary flex h-10 shrink-0 items-center gap-2 rounded-xl px-3 text-sm font-semibold disabled:opacity-50">
+          <button type="button" aria-label={t("assetPicker.upload")} disabled={uploading} onClick={() => inputRef.current?.click()} className="ws-button-secondary flex h-10 shrink-0 items-center gap-2 rounded-xl px-3 text-sm font-semibold disabled:opacity-50">
             <Upload size={15} />
             <span className="hidden sm:inline">{t("assetPicker.upload")}</span>
           </button>

@@ -35,21 +35,24 @@ const typeAliases: Record<string, EntryType> = {
   event: "Event", history: "Event", moment: "Event", 事件: "Event", 历史: "Event",
 };
 
+/** 对纯文本中的 HTML 特殊字符进行转义。 */
 function escapeHtml(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
+/** 将导入的类型名称或别名规范化为标准词条类型。 */
 export function normalizeImportedType(value: unknown): EntryType {
   if (typeof value !== "string") return "Character";
   return typeAliases[value.trim().toLocaleLowerCase()] ?? "Character";
 }
 
+/** 从数组或分隔符字符串解析并规范化去重后的标签列表。 */
 function normalizeTags(value: unknown) {
   const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[,，;；]/) : [];
   return Array.from(new Set(values.map((tag) => String(tag).trim().replace(/^#+/, "")).filter(Boolean))).slice(0, 24);
 }
 
-/** Converts untrusted plain text/Markdown into the small safe HTML subset used by the editor. */
+/** 将外部纯文本或 Markdown 转换为编辑器使用的安全 HTML 子集。 */
 export function importedTextToHtml(value: string) {
   const lines = value.replace(/\r\n?/g, "\n").split("\n");
   return lines.map((line) => {
@@ -65,10 +68,12 @@ export function importedTextToHtml(value: string) {
   }).join("");
 }
 
+/** 从原始文本提取去除格式标记后的纯文本摘要。 */
 function plainSummary(value: string) {
   return value.replace(/^#{1,6}\s+/gm, "").replace(/[*_`>-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
 }
 
+/** 分析导入正文内容并返回可能发生简化或修复的告警列表。 */
 export function analyzeImportedContent(value: unknown): ContentImportWarning[] {
   if (value && typeof value === "object") {
     const record = value as Record<string, unknown>;
@@ -85,6 +90,7 @@ export function analyzeImportedContent(value: unknown): ContentImportWarning[] {
   return [...warnings];
 }
 
+/** 将单条原始导入对象构建为词条导入草稿。 */
 function draft(sourceName: string, index: number, value: Record<string, unknown>): ContentImportDraft | null {
   const title = String(value.title ?? value.name ?? "").trim().slice(0, 120);
   if (!title) return null;
@@ -104,6 +110,7 @@ function draft(sourceName: string, index: number, value: Record<string, unknown>
   };
 }
 
+/** 解析 CSV 文本为二维单元格数组并校验引号闭合。 */
 function parseCsvRows(text: string) {
   const rows: string[][] = [];
   let row: string[] = [];
@@ -125,6 +132,7 @@ function parseCsvRows(text: string) {
   return rows.filter((item) => item.some((value) => value.trim()));
 }
 
+/** 将 CSV 文件内容解析为词条导入草稿列表。 */
 function parseCsv(sourceName: string, text: string) {
   const rows = parseCsvRows(text.replace(/^\uFEFF/, ""));
   const headers = rows.shift()?.map((header) => header.trim().toLocaleLowerCase()) ?? [];
@@ -132,6 +140,7 @@ function parseCsv(sourceName: string, text: string) {
   return rows.map((row, index) => draft(sourceName, index, Object.fromEntries(headers.map((header, column) => [header, row[column] ?? ""])))).filter((item): item is ContentImportDraft => item !== null);
 }
 
+/** 将 JSON 文本解析为词条导入草稿列表。 */
 function parseJson(sourceName: string, text: string) {
   let value: unknown;
   try { value = JSON.parse(text); } catch { throw new ContentImportError("invalid-json"); }
@@ -139,6 +148,7 @@ function parseJson(sourceName: string, text: string) {
   return records.map((item, index) => item && typeof item === "object" ? draft(sourceName, index, item as Record<string, unknown>) : null).filter((item): item is ContentImportDraft => item !== null);
 }
 
+/** 从 Markdown 分节正文中提取类型、摘要、标签等前置元数据行。 */
 function metadata(body: string) {
   const result: Record<string, unknown> = {};
   const content: string[] = [];
@@ -154,6 +164,7 @@ function metadata(body: string) {
   return result;
 }
 
+/** 按一级标题拆解 Markdown 文档并生成词条导入草稿列表。 */
 function parseMarkdown(sourceName: string, text: string) {
   const matches = [...text.matchAll(/^#\s+(.+)$/gm)];
   if (!matches.length) return parsePlainText(sourceName, text);
@@ -164,6 +175,7 @@ function parseMarkdown(sourceName: string, text: string) {
   }).filter((item): item is ContentImportDraft => item !== null);
 }
 
+/** 将纯文本文档首行非空内容作为标题解析为单条导入草稿。 */
 function parsePlainText(sourceName: string, text: string) {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const titleIndex = lines.findIndex((line) => line.trim());
@@ -171,6 +183,7 @@ function parsePlainText(sourceName: string, text: string) {
   return [draft(sourceName, 0, { title: lines[titleIndex].replace(/^#+\s*/, ""), content: lines.slice(titleIndex + 1).join("\n").trim() })].filter((item): item is ContentImportDraft => item !== null);
 }
 
+/** 根据文件扩展名分发解析导入内容，并校验非空与数量上限。 */
 export function parseContentImport(sourceName: string, text: string) {
   const extension = sourceName.split(".").pop()?.toLocaleLowerCase();
   let drafts: ContentImportDraft[];

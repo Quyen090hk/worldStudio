@@ -15,19 +15,23 @@ class ErrorBoundary extends Component<
 > {
   state = { hasError: false };
 
+  /** 捕获子路由渲染错误并更新边界失败状态。 */
   static getDerivedStateFromError() {
     return { hasError: true };
   }
 
+  /** 记录路由渲染失败时的异常与组件堆栈信息。 */
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error("Route rendering failed", error, info);
   }
 
+  /** 在发生错误时展示降级界面，否则渲染受保护的子路由内容。 */
   render() {
     return this.state.hasError ? this.props.fallback : this.props.children;
   }
 }
 
+/** 路由级错误边界包装器，随路由路径切换自动重置并提供刷新或返回手稿页操作。 */
 export function RouteErrorBoundary({ children }: { children: ReactNode }) {
   const { t } = useI18n();
   const location = useLocation();

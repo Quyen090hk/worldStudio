@@ -10,6 +10,7 @@ type OutlineHeading = {
   text: string;
 };
 
+/** 遍历编辑器文档提取所有标题节点生成大纲列表 */
 function collectHeadings(editor: Editor): OutlineHeading[] {
   const headings: OutlineHeading[] = [];
   editor.state.doc.descendants((node, position) => {
@@ -24,11 +25,13 @@ function collectHeadings(editor: Editor): OutlineHeading[] {
   return headings;
 }
 
+/** 文档大纲侧边栏组件，仅在标题数量不少于两个时展示并支持点击跳转 */
 export function DocumentOutline({ editor }: { editor: Editor }) {
   const { t } = useI18n();
   const [headings, setHeadings] = useState(() => collectHeadings(editor));
 
   useEffect(() => {
+    /** 重新采集编辑器文档标题以刷新大纲状态 */
     const refresh = () => setHeadings(collectHeadings(editor));
     editor.on("update", refresh);
     return () => {
@@ -36,6 +39,7 @@ export function DocumentOutline({ editor }: { editor: Editor }) {
     };
   }, [editor]);
 
+  /** 将光标定位到指定标题位置并平滑滚动到视口顶部 */
   function jumpToHeading(position: number) {
     editor.commands.setTextSelection(position + 1);
     editor.view.dom.focus({ preventScroll: true });

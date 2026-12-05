@@ -11,6 +11,7 @@ export type EditorInsertAction = {
   run: () => void;
 };
 
+/** 编辑器插入命令分组面板组件，按世界观块与基础块分类并优先展示推荐项 */
 export function EditorInsertPanel({
   actions,
   onClose,

@@ -3,6 +3,7 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { useEntryStore } from "../stores/useEntryStore";
 
+/** 从条目内部链接地址中解析并解码条目 ID */
 function entryIdFromHref(value: unknown) {
   if (typeof value !== "string" || !value.startsWith("/entries/")) return null;
   const encoded = value.slice("/entries/".length).split(/[?#]/u, 1)[0];
@@ -16,11 +17,13 @@ function entryIdFromHref(value: unknown) {
 
 export const MissingReferenceExtension = Extension.create({
   name: "missingReferenceDecoration",
+  /** 注册失效条目引用标记插件 */
   addProseMirrorPlugins() {
     return [
       new Plugin({
         key: new PluginKey("missingReferenceDecoration"),
         props: {
+          /** 扫描文档中的条目链接，为指向不存在条目的链接添加失效样式装饰 */
           decorations(state) {
             const validIds = new Set(useEntryStore.getState().entries.map((entry) => entry.id));
             const decorations: Decoration[] = [];

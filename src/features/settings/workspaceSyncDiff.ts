@@ -10,6 +10,7 @@ export type SyncChangeKind = "clean" | "browser-only" | "local-only" | "conflict
 
 export type SyncChange = SyncVersion & { kind: SyncChangeKind };
 
+/** 使用 FNV-1a 32 位哈希计算文本内容摘要。 */
 export function contentHash(value: string) {
   let hash = 2166136261;
   for (let index = 0; index < value.length; index += 1) {
@@ -19,6 +20,7 @@ export function contentHash(value: string) {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
+/** 根据基线、浏览器与本地目录的哈希三元组判定文件的同步变更类型。 */
 export function classifySyncChange(version: SyncVersion): SyncChange {
   const { baseHash, browserHash, localHash } = version;
   let kind: SyncChangeKind;
@@ -31,6 +33,7 @@ export function classifySyncChange(version: SyncVersion): SyncChange {
   return { ...version, kind };
 }
 
+/** 汇总各类同步变更状态的文件数量。 */
 export function summarizeSyncChanges(changes: SyncChange[]) {
   return changes.reduce((summary, change) => {
     summary[change.kind] += 1;

@@ -5,7 +5,6 @@ import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useI18n } from "../../shared/i18n";
 import { LanguageMenu } from "../../shared/components/LanguageMenu";
 import { useSoftDialog } from "../../shared/components/softDialogContext";
-import { pressTap } from "../../shared/motion/presets";
 import { useOpeningQuotes } from "../../shared/opening/useOpeningQuotes";
 import { useTheme } from "../../shared/theme/ThemeContext";
 import {
@@ -14,6 +13,7 @@ import {
 } from "../settings/workspaceBackup";
 import { createWorld, createWorldFromBackup } from "./worldWorkspace";
 
+/** 首次使用时的世界创建与备份导入引导页面组件。 */
 export function WorldSetupPage() {
   const { t } = useI18n();
   const dialog = useSoftDialog();
@@ -26,6 +26,7 @@ export function WorldSetupPage() {
   const [busy, setBusy] = useState<"create" | "import" | null>(null);
   const [error, setError] = useState("");
 
+  /** 提交新建世界表单并创建初始世界工作区。 */
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!name.trim() || busy) return;
@@ -40,6 +41,7 @@ export function WorldSetupPage() {
     }
   }
 
+  /** 解析所选备份 JSON 文件并在确认后从备份创建世界。 */
   async function importBackup(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -79,7 +81,6 @@ export function WorldSetupPage() {
             <LanguageMenu compact />
             <motion.button
               type="button"
-              whileTap={pressTap}
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-raised)] hover:text-[var(--text)]"
               aria-label={theme === "dark" ? t("theme.switchToLight") : t("theme.switchToDark")}
@@ -90,8 +91,8 @@ export function WorldSetupPage() {
           </div>
         </header>
 
-        <section className="grid overflow-hidden rounded-[2rem] border border-[var(--border-strong)] bg-[var(--surface-solid)] shadow-[0_35px_120px_rgba(44,33,20,.16)] lg:h-[34rem] lg:grid-cols-[1.05fr_.95fr]">
-          <div className="flex flex-col justify-between border-b border-[var(--border)] p-7 sm:p-10 lg:border-b-0 lg:border-r">
+        <section className="ws-welcome-sheet grid overflow-hidden rounded-[2rem] border border-[var(--border-strong)] bg-[var(--surface-solid)] lg:h-[34rem] lg:grid-cols-[1.05fr_.95fr]">
+          <div className="ws-welcome-intro flex flex-col justify-between border-b border-[var(--border)] p-7 sm:p-10 lg:border-b-0 lg:border-r">
             <div>
               <p className="ws-eyebrow">{t("worldSetup.eyebrow")}</p>
               <h1 className="ws-display mt-4 min-h-[3.75rem] max-w-lg text-4xl font-semibold leading-tight sm:min-h-[7.5rem] sm:text-5xl lg:min-h-[7rem]">{t("worldSetup.title")}</h1>

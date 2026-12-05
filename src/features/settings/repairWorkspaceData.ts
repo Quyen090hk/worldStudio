@@ -4,6 +4,7 @@ import { useRelationshipStore } from "../graph/stores/useRelationshipStore";
 import { useMapStore } from "../map/stores/useMapStore";
 import { useTimelineStore } from "../timeline/stores/useTimelineStore";
 
+/** 清理关系、时间线、地图和白板中的悬空引用并修复当前活跃地图 ID。 */
 export function repairWorkspaceData() {
   const entryIds = new Set(useEntryStore.getState().entries.map((entry) => entry.id));
 
@@ -18,21 +19,23 @@ export function repairWorkspaceData() {
 
   useMapStore.setState((state) => {
     const mapIds = new Set(state.maps.map((map) => map.id));
-    const layerIds = new Set(state.layers.map((layer) => layer.id));
+    const layers = state.layers.filter((layer) => mapIds.has(layer.mapId));
+    const layersById = new Map(layers.map((layer) => [layer.id, layer]));
     const markers = state.markers
-      .filter((marker) => mapIds.has(marker.mapId) && layerIds.has(marker.layerId))
+      .filter((marker) => mapIds.has(marker.mapId) && layersById.get(marker.layerId)?.mapId === marker.mapId)
       .map((marker) => ({
         ...marker,
         entryIds: marker.entryIds.filter((id) => entryIds.has(id)),
       }));
-    const markerIds = new Set(markers.map((marker) => marker.id));
+    const markersById = new Map(markers.map((marker) => [marker.id, marker]));
     return {
+      layers,
       markers,
       connections: state.connections.filter(
         (item) =>
           mapIds.has(item.mapId) &&
-          markerIds.has(item.fromMarkerId) &&
-          markerIds.has(item.toMarkerId),
+          markersById.get(item.fromMarkerId)?.mapId === item.mapId &&
+          markersById.get(item.toMarkerId)?.mapId === item.mapId,
       ),
       activeMapId: mapIds.has(state.activeMapId)
         ? state.activeMapId
@@ -48,7 +51,7 @@ export function repairWorkspaceData() {
     return {
       cards,
       connections: state.connections.filter(
-        (item) => cardIds.has(item.fromCardId) && cardIds.has(item.toCardId),
+        (item) => item.fromCardId !== item.toCardId && cardIds.has(item.fromCardId) && cardIds.has(item.toCardId),
       ),
     };
   });

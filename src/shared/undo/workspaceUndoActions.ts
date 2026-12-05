@@ -3,6 +3,7 @@ import { useRelationshipStore } from "../../features/graph/stores/useRelationshi
 import { useTimelineStore } from "../../features/timeline/stores/useTimelineStore";
 import { useUndoStore } from "./useUndoStore";
 
+/** 删除指定关系图连线并注册可撤销操作（撤回时按原索引恢复）。 */
 export function removeRelationshipWithUndo(id: string, label: string) {
   const state = useRelationshipStore.getState();
   const index = state.relationships.findIndex((item) => item.id === id);
@@ -19,6 +20,7 @@ export function removeRelationshipWithUndo(id: string, label: string) {
   });
 }
 
+/** 删除指定时间线事件条目并注册可撤销操作（撤回时按原索引恢复）。 */
 export function removeTimelineItemWithUndo(id: string, label: string) {
   const state = useTimelineStore.getState();
   const index = state.items.findIndex((item) => item.id === id);
@@ -35,6 +37,7 @@ export function removeTimelineItemWithUndo(id: string, label: string) {
   });
 }
 
+/** 删除指定时间线纪元并注册可撤销操作（撤回时按原索引恢复）。 */
 export function removeTimelineEraWithUndo(id: string, label: string) {
   const state = useTimelineStore.getState();
   const index = state.eras.findIndex((era) => era.id === id);
@@ -51,6 +54,7 @@ export function removeTimelineEraWithUndo(id: string, label: string) {
   });
 }
 
+/** 批量删除画布卡片及其关联连线并注册可撤销操作（撤回时恢复卡片与两端均存在的连线）。 */
 export function removeCanvasCardsWithUndo(ids: Iterable<string>, label: string) {
   const state = useCanvasStore.getState();
   const removedIds = new Set(ids);
@@ -83,6 +87,7 @@ export function removeCanvasCardsWithUndo(ids: Iterable<string>, label: string) 
   });
 }
 
+/** 删除指定画布连线并注册可撤销操作。 */
 export function removeCanvasConnectionWithUndo(id: string, label: string) {
   const state = useCanvasStore.getState();
   const connection = state.connections.find((item) => item.id === id);

@@ -18,7 +18,7 @@ type EntryStore = {
   openEditEntry: (entryId: string) => void;
   closeDrawer: () => void;
 
-  createEntry: (input: EntryInput) => void;
+  createEntry: (input: EntryInput) => string;
   importEntries: (inputs: EntryInput[]) => number;
   updateEntry: (entryId: string, input: EntryInput) => void;
   updateEntryContent: (entryId: string, content: string) => void;
@@ -27,6 +27,7 @@ type EntryStore = {
   deleteEntry: (entryId: string) => void;
 };
 
+/** 生成唯一词条或修订记录 ID，优先使用 `crypto.randomUUID`。 */
 function createId() {
   if (typeof crypto !== "undefined" && crypto.randomUUID) {
     return crypto.randomUUID();
@@ -85,9 +86,8 @@ export const useEntryStore = create<EntryStore>()(
 
         set((state) => ({
           entries: [entry, ...state.entries],
-          drawerOpen: false,
-          editingEntryId: null,
         }));
+        return entry.id;
       },
 
       importEntries: (inputs) => {
@@ -128,8 +128,6 @@ export const useEntryStore = create<EntryStore>()(
                 }
               : entry
           ),
-          drawerOpen: false,
-          editingEntryId: null,
         }));
       },
 

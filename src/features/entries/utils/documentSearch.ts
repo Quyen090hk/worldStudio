@@ -5,6 +5,7 @@ type SearchableDocument = {
 
 export type DocumentTextMatch = { from: number; to: number };
 
+/** 在文档节点树中执行大小写不敏感的文本搜索，返回所有匹配区间位置。 */
 export function findDocumentTextMatches(
   document: SearchableDocument,
   query: string,

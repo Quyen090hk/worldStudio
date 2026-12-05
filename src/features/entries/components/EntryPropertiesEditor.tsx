@@ -6,31 +6,37 @@ import { SelectMenu } from "../../../shared/components/SelectMenu";
 import { propertySuggestions } from "../entryPropertyCatalog";
 import type { Entry, EntryProperty, EntryPropertyType, EntryType } from "../types";
 
+/** 生成唯一的条目属性 ID */
 function id() {
   return typeof crypto !== "undefined" && crypto.randomUUID ? `property-${crypto.randomUUID()}` : `property-${Date.now()}`;
 }
 
+/** 条目结构化属性编辑器组件，支持添加推荐/自定义属性及排序和类型切换 */
 export function EntryPropertiesEditor({ type, properties, entries, onChange }: { type: EntryType; properties: EntryProperty[]; entries: Entry[]; onChange: (properties: EntryProperty[]) => void }) {
   const { t } = useI18n();
   const dialog = useSoftDialog();
   const [adding, setAdding] = useState(false);
   const suggestions = (propertySuggestions[type] ?? []).filter((suggestion) => !properties.some((property) => property.key === suggestion.key));
 
+  /** 根据建议目录键名添加预设属性项 */
   function addSuggested(key: string) {
     const suggestion = suggestions.find((item) => item.key === key);
     if (!suggestion) return;
     onChange([...properties, { id: id(), key: suggestion.key, label: t(suggestion.labelKey), type: suggestion.type, value: suggestion.type === "entryReference" ? [] : "" }]);
     setAdding(false);
   }
+  /** 弹窗输入名称并添加自定义文本属性 */
   async function addCustom() {
     const label = await dialog.prompt({ message: t("property.customName"), confirmLabel: t("common.create") });
     if (!label?.trim()) return;
     onChange([...properties, { id: id(), label: label.trim(), type: "text", value: "" }]);
     setAdding(false);
   }
+  /** 按属性 ID 局部更新属性字段 */
   function patch(propertyId: string, value: Partial<EntryProperty>) {
     onChange(properties.map((property) => property.id === propertyId ? { ...property, ...value } : property));
   }
+  /** 上下调整指定索引位置的条目属性顺序 */
   function move(index: number, offset: number) {
     const target = index + offset;
     if (target < 0 || target >= properties.length) return;

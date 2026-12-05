@@ -1,7 +1,7 @@
 import type { StateStorage } from "zustand/middleware";
 
 export const DATABASE_NAME = "world-studio";
-export const DATABASE_VERSION = 4;
+export const DATABASE_VERSION = 5;
 
 export const STORE_STATE = "state";
 export const STORE_WORKSPACES = "workspaces";
@@ -11,6 +11,8 @@ export const STORE_ASSET_THUMBNAILS = "asset-thumbnails";
 export const STORE_ENTRY_DRAFTS = "entry-drafts";
 export const STORE_ENTRIES = "entries";
 export const STORE_ENTRY_REVISIONS = "entry-revisions";
+export const STORE_MANUSCRIPTS = "manuscripts";
+export const STORE_MANUSCRIPT_NODES = "manuscript-nodes";
 
 type StoreName =
   | typeof STORE_STATE
@@ -20,16 +22,25 @@ type StoreName =
   | typeof STORE_ASSET_THUMBNAILS
   | typeof STORE_ENTRY_DRAFTS
   | typeof STORE_ENTRIES
-  | typeof STORE_ENTRY_REVISIONS;
+  | typeof STORE_ENTRY_REVISIONS
+  | typeof STORE_MANUSCRIPTS
+  | typeof STORE_MANUSCRIPT_NODES;
 
 let databasePromise: Promise<IDBDatabase> | null = null;
 const memoryFallback = new Map<string, unknown>();
 const writeQueues = new Map<string, Promise<void>>();
 
+/** 等待所有排队的 IndexedDB 状态存储写入任务完成。 */
+export async function waitForIndexedDbStateWrites() {
+  await Promise.all([...writeQueues.values()]);
+}
+
+/** 生成无 IndexedDB 环境下的内存回退存储键名。 */
 function memoryKey(storeName: StoreName, key: IDBValidKey) {
   return `${storeName}:${String(key)}`;
 }
 
+/** 打开并按需升级 IndexedDB 数据库实例，复用连接并在版本变更时自动重置缓存。 */
 export function openDatabase() {
   if (databasePromise) return databasePromise;
   if (typeof indexedDB === "undefined") {
@@ -48,6 +59,8 @@ export function openDatabase() {
         STORE_ENTRY_DRAFTS,
         STORE_ENTRIES,
         STORE_ENTRY_REVISIONS,
+        STORE_MANUSCRIPTS,
+        STORE_MANUSCRIPT_NODES,
       ]) {
         if (!request.result.objectStoreNames.contains(storeName)) {
           request.result.createObjectStore(storeName);
@@ -75,6 +88,7 @@ export function openDatabase() {
   return databasePromise;
 }
 
+/** 从指定对象仓库按主键读取单条记录，在无 IndexedDB 环境下自动读取内存回退表。 */
 export async function readRecord<T>(storeName: StoreName, key: IDBValidKey) {
   if (typeof indexedDB === "undefined") {
     return memoryFallback.get(memoryKey(storeName, key)) as T | undefined;
@@ -90,6 +104,7 @@ export async function readRecord<T>(storeName: StoreName, key: IDBValidKey) {
   });
 }
 
+/** 读取指定对象仓库中的全部记录列表，兼容无 IndexedDB 环境的内存回退。 */
 export async function readAllRecords<T>(storeName: StoreName) {
   if (typeof indexedDB === "undefined") {
     const prefix = `${storeName}:`;
@@ -105,6 +120,7 @@ export async function readAllRecords<T>(storeName: StoreName) {
   });
 }
 
+/** 向指定对象仓库写入或覆盖单条记录，并在事务完成后返回。 */
 export async function writeRecord<T>(
   storeName: StoreName,
   key: IDBValidKey,
@@ -124,6 +140,7 @@ export async function writeRecord<T>(
   });
 }
 
+/** 从指定对象仓库删除指定主键对应的记录。 */
 export async function deleteRecord(storeName: StoreName, key: IDBValidKey) {
   if (typeof indexedDB === "undefined") {
     memoryFallback.delete(memoryKey(storeName, key));
@@ -156,6 +173,8 @@ export const indexedDbStateStorage: StateStorage = {
   removeItem: async (name) => deleteRecord(STORE_STATE, name),
 };
 
+import { safeRemoveLocalStorage } from "./safeStorage";
+
 const LEGACY_BUSINESS_KEYS = [
   "world-studio.entries.v1",
   "world-studio.relationships.v1",
@@ -168,8 +187,7 @@ const LEGACY_BUSINESS_KEYS = [
   "world-studio.world-registry.v1",
 ];
 
-/** Business data belongs in IndexedDB; localStorage is reserved for UI preferences. */
+/** 清理 localStorage 中遗留的旧版业务数据键（业务数据现由 IndexedDB 托管，localStorage 仅保留界面偏好）。 */
 export function clearLegacyBusinessStorage() {
-  if (typeof localStorage === "undefined") return;
-  for (const key of LEGACY_BUSINESS_KEYS) localStorage.removeItem(key);
+  for (const key of LEGACY_BUSINESS_KEYS) safeRemoveLocalStorage(key);
 }

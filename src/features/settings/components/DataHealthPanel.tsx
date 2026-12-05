@@ -10,6 +10,7 @@ import { useTimelineStore } from "../../timeline/stores/useTimelineStore";
 import { scanWorkspaceHealth } from "../dataHealth";
 import { repairWorkspaceData } from "../repairWorkspaceData";
 
+/** 工作区数据健康检查与一键修复面板组件。 */
 export function DataHealthPanel() {
   const { t } = useI18n();
   const dialog = useSoftDialog();
@@ -24,7 +25,8 @@ export function DataHealthPanel() {
   const canvasCards = useCanvasStore((state) => state.cards);
   const canvasConnections = useCanvasStore((state) => state.connections);
   const report = useMemo(() => scanWorkspaceHealth({ entries, relationships, timelineItems, maps, activeMapId, layers, markers, mapConnections, canvasCards, canvasConnections }), [activeMapId, canvasCards, canvasConnections, entries, layers, mapConnections, maps, markers, relationships, timelineItems]);
-  const rows = [[t("settings.healthRelationships"), report.relationships], [t("settings.healthTimeline"), report.timeline], [t("settings.healthMap"), report.mapMarkers + report.mapEntryReferences + report.mapConnections + report.activeMap], [t("settings.healthCanvas"), report.canvasCards + report.canvasConnections]] as const;
+  const rows = [[t("settings.healthRelationships"), report.relationships], [t("settings.healthTimeline"), report.timeline], [t("settings.healthMap"), report.mapLayers + report.mapMarkers + report.mapEntryReferences + report.mapConnections + report.activeMap], [t("settings.healthCanvas"), report.canvasCards + report.canvasConnections]] as const;
+  /** 弹窗确认后执行工作区异常引用清理与修复。 */
   async function repair() {
     if (await dialog.confirm({ message: t("settings.healthRepairConfirm", { count: report.total }) })) repairWorkspaceData();
   }

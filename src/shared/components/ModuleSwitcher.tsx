@@ -5,7 +5,9 @@ import { useI18n } from "../i18n";
 import { moduleForPath, workspaceModules } from "../navigation/modules";
 import { LanguageMenu } from "./LanguageMenu";
 import { useTheme } from "../theme/ThemeContext";
+import { preloadWorkspaceRoute } from "../../app/routeLoaders";
 
+/** 移动端及窄屏顶栏中的工作区模块下拉切换器。 */
 export function ModuleSwitcher() {
   const { t } = useI18n();
   const location = useLocation();
@@ -25,9 +27,11 @@ export function ModuleSwitcher() {
         ?.querySelector<HTMLElement>('[role="menuitemradio"]')
         ?.focus({ preventScroll: true });
     });
+    /** 点击菜单外部区域时关闭模块切换面板。 */
     const closeOutside = (event: MouseEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
+    /** 按下 Escape 时关闭模块切换菜单并将焦点返回触发按钮。 */
     const closeWithEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setOpen(false);
@@ -43,6 +47,7 @@ export function ModuleSwitcher() {
     };
   }, [open]);
 
+  /** 处理模块切换菜单项之间的方向键、Home 和 End 键盘焦点导航。 */
   function handleMenuKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
     const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? []);
@@ -95,6 +100,8 @@ export function ModuleSwitcher() {
                 type="button"
                 role="menuitemradio"
                 aria-checked={active}
+                onPointerEnter={() => preloadWorkspaceRoute(item.path)}
+                onFocus={() => preloadWorkspaceRoute(item.path)}
                 onClick={() => {
                   navigate(item.path);
                   setOpen(false);
@@ -107,7 +114,7 @@ export function ModuleSwitcher() {
               </button>
             );
           })}
-          <div role="none" onKeyDown={(event) => event.stopPropagation()} className="col-span-2 flex items-center justify-between gap-2 border-t border-[var(--border)] pt-2 sm:hidden">
+          <div role="none" onKeyDown={(event) => { if (event.key !== "Escape") event.stopPropagation(); }} className="col-span-2 flex items-center justify-between gap-2 border-t border-[var(--border)] pt-2 sm:hidden">
             <LanguageMenu compact />
             <button
               type="button"

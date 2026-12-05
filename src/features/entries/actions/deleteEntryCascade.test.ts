@@ -12,7 +12,13 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../stores/useEntryStore", () => ({
   useEntryStore: {
-    getState: () => ({ entries: [{ id: "entry-1", title: "Test entry" }], deleteEntry: mocks.deleteEntry }),
+    getState: () => ({
+      entries: [
+        { id: "entry-1", title: "Test entry" },
+        { id: "entry-2", title: "Second entry" },
+      ],
+      deleteEntry: mocks.deleteEntry,
+    }),
     setState: mocks.setState,
   },
 }));
@@ -47,7 +53,7 @@ vi.mock("../../../shared/undo/useUndoStore", () => ({
   useUndoStore: { getState: () => ({ show: mocks.showUndo }) },
 }));
 
-import { deleteEntryCascade } from "./deleteEntryCascade";
+import { deleteEntriesCascade, deleteEntryCascade } from "./deleteEntryCascade";
 
 describe("deleteEntryCascade", () => {
   beforeEach(() => vi.clearAllMocks());
@@ -65,5 +71,15 @@ describe("deleteEntryCascade", () => {
     const relationshipOrder = mocks.deleteRelationshipsForEntry.mock.invocationCallOrder[0];
     const entryOrder = mocks.deleteEntry.mock.invocationCallOrder[0];
     expect(relationshipOrder).toBeLessThan(entryOrder);
+  });
+
+  it("batches multiple deletions into a single atomic undo entry", () => {
+    deleteEntriesCascade(["entry-1", "entry-2"], "2 selected");
+
+    expect(mocks.deleteEntry).toHaveBeenCalledTimes(2);
+    expect(mocks.deleteEntry).toHaveBeenCalledWith("entry-1");
+    expect(mocks.deleteEntry).toHaveBeenCalledWith("entry-2");
+    expect(mocks.showUndo).toHaveBeenCalledTimes(1);
+    expect(mocks.showUndo).toHaveBeenCalledWith("2 selected", expect.any(Function));
   });
 });

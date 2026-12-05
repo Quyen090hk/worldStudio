@@ -20,6 +20,7 @@ export type DataHealthSnapshot = {
 export type DataHealthReport = {
   relationships: number;
   timeline: number;
+  mapLayers: number;
   mapMarkers: number;
   mapEntryReferences: number;
   mapConnections: number;
@@ -29,20 +30,23 @@ export type DataHealthReport = {
   total: number;
 };
 
+/** 扫描工作区各模块数据快照中的悬空引用与无效状态并返回健康报告。 */
 export function scanWorkspaceHealth(data: DataHealthSnapshot): DataHealthReport {
   const entryIds = new Set(data.entries.map((entry) => entry.id));
   const mapIds = new Set(data.maps.map((map) => map.id));
-  const layerIds = new Set(data.layers.map((layer) => layer.id));
-  const markerIds = new Set(data.markers.map((marker) => marker.id));
-  const cardIds = new Set(data.canvasCards.map((card) => card.id));
+  const layersById = new Map(data.layers.map((layer) => [layer.id, layer]));
+  const validMarkers = data.markers.filter((marker) =>
+    mapIds.has(marker.mapId) && layersById.get(marker.layerId)?.mapId === marker.mapId,
+  );
+  const markersById = new Map(validMarkers.map((marker) => [marker.id, marker]));
+  const cardIds = new Set(data.canvasCards.filter((card) => card.kind === "note" || entryIds.has(card.entryId)).map((card) => card.id));
   const report = {
     relationships: data.relationships.filter(
       (item) => !entryIds.has(item.sourceEntryId) || !entryIds.has(item.targetEntryId),
     ).length,
     timeline: data.timelineItems.filter((item) => item.entryId !== null && !entryIds.has(item.entryId)).length,
-    mapMarkers: data.markers.filter(
-      (marker) => !mapIds.has(marker.mapId) || !layerIds.has(marker.layerId),
-    ).length,
+    mapLayers: data.layers.filter((layer) => !mapIds.has(layer.mapId)).length,
+    mapMarkers: data.markers.length - validMarkers.length,
     mapEntryReferences: data.markers.reduce(
       (count, marker) => count + marker.entryIds.filter((id) => !entryIds.has(id)).length,
       0,
@@ -50,14 +54,14 @@ export function scanWorkspaceHealth(data: DataHealthSnapshot): DataHealthReport 
     mapConnections: data.mapConnections.filter(
       (item) =>
         !mapIds.has(item.mapId) ||
-        !markerIds.has(item.fromMarkerId) ||
-        !markerIds.has(item.toMarkerId),
+        markersById.get(item.fromMarkerId)?.mapId !== item.mapId ||
+        markersById.get(item.toMarkerId)?.mapId !== item.mapId,
     ).length,
     canvasCards: data.canvasCards.filter(
       (card) => card.kind === "entry" && !entryIds.has(card.entryId),
     ).length,
     canvasConnections: data.canvasConnections.filter(
-      (item) => !cardIds.has(item.fromCardId) || !cardIds.has(item.toCardId),
+      (item) => item.fromCardId === item.toCardId || !cardIds.has(item.fromCardId) || !cardIds.has(item.toCardId),
     ).length,
     activeMap: data.maps.length > 0 && !mapIds.has(data.activeMapId) ? 1 : 0,
   };

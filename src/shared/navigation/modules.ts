@@ -22,6 +22,7 @@ export const workspaceModules = [
   { label: "nav.settings", path: "/settings", icon: Settings },
 ] as const;
 
+/** 根据当前 URL 路径解析对应的工作区导航模块配置，未匹配时回退到默认模块。 */
 export function moduleForPath(pathname: string) {
   if (pathname.startsWith("/entries/")) return workspaceModules[1];
   return (

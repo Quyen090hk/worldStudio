@@ -12,6 +12,7 @@ export type ActiveWorldBlock = {
   nextSize: number | null;
 };
 
+/** 查找当前光标祖先链中最近的世界观块节点及其前后兄弟节点尺寸 */
 export function findActiveWorldBlock(editor: Editor): ActiveWorldBlock | null {
   const { $from } = editor.state.selection;
   for (let depth = $from.depth; depth > 0; depth -= 1) {
@@ -33,6 +34,7 @@ export function findActiveWorldBlock(editor: Editor): ActiveWorldBlock | null {
   return null;
 }
 
+/** 在当前世界观块下方复制一份相同内容的新块并聚焦到新块内 */
 export function duplicateActiveWorldBlock(editor: Editor) {
   const block = findActiveWorldBlock(editor);
   if (!block) return false;
@@ -43,6 +45,7 @@ export function duplicateActiveWorldBlock(editor: Editor) {
   return editor.chain().setTextSelection(nextPos + 2).scrollIntoView().focus().run();
 }
 
+/** 将当前世界观块向上（-1）或向下（1）与相邻兄弟节点交换位置 */
 export function moveActiveWorldBlock(editor: Editor, direction: -1 | 1) {
   const block = findActiveWorldBlock(editor);
   if (!block) return false;

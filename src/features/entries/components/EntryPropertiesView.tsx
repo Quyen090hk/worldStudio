@@ -3,6 +3,7 @@ import { useI18n } from "../../../shared/i18n";
 import { hasPropertyValue } from "../entryPropertyCatalog";
 import type { Entry, EntryProperty } from "../types";
 
+/** 条目只读属性展示组件，过滤空值并渲染关联条目跳转链接 */
 export function EntryPropertiesView({ properties = [], entries }: { properties?: EntryProperty[]; entries: Entry[] }) {
   const { t } = useI18n();
   const visible = properties.filter((property) => hasPropertyValue(property.value));

@@ -3,6 +3,7 @@ import { AlertTriangle } from "lucide-react";
 import { useI18n } from "../../../shared/i18n";
 import { entryContentToHtml, importedContentToDocument } from "../utils/entryDocument";
 
+/** 转义纯文本中的 HTML 特殊字符以便安全构造段落标签 */
 function escapeHtml(value: string) {
   return value
     .replaceAll("&", "&amp;")
@@ -12,6 +13,7 @@ function escapeHtml(value: string) {
     .replaceAll("'", "&#039;");
 }
 
+/** 将条目内容标准化为可编辑的 HTML 字符串 */
 function normalizeContent(value: string) {
   const trimmed = entryContentToHtml(value).trim();
   if (!trimmed) return "";
@@ -22,6 +24,7 @@ function normalizeContent(value: string) {
     .join("");
 }
 
+/** 降级恢复内容编辑器，当高级富文本编辑器加载或运行失败时提供基础编辑与重试能力 */
 export function RecoveryContentEditor({
   value,
   onChange,

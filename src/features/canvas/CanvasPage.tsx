@@ -1,6 +1,7 @@
 import {
   GripHorizontal,
   Copy,
+  LayoutGrid,
   Link2,
   MousePointer2,
   Scan,
@@ -11,7 +12,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent, type WheelEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { MotionPage } from "../../shared/components/MotionPage";
@@ -37,6 +38,7 @@ import {
   removeCanvasCardsWithUndo,
   removeCanvasConnectionWithUndo,
 } from "../../shared/undo/workspaceUndoActions";
+import { useUndoStore } from "../../shared/undo/useUndoStore";
 
 const CARD_COLORS: Record<CanvasCardColor, string> = {
   parchment: "#c8a96b",
@@ -45,6 +47,7 @@ const CARD_COLORS: Record<CanvasCardColor, string> = {
   rose: "#a87870",
 };
 
+/** 自由画布单张卡片视图组件，支持便签编辑、词条跳转、拖拽对齐与连线发起。 */
 function CanvasCardView({
   card,
   entry,
@@ -52,6 +55,7 @@ function CanvasCardView({
   selected,
   onSelect,
   onPositionPreview,
+  onStartConnect,
   onDelete,
 }: {
   card: CanvasCard;
@@ -60,6 +64,7 @@ function CanvasCardView({
   selected: boolean;
   onSelect: (additive?: boolean) => void;
   onPositionPreview: (position: { x: number; y: number } | null) => void;
+  onStartConnect: (cardId: string, event: PointerEvent<HTMLButtonElement>) => void;
   onDelete: () => void;
 }) {
   const { t } = useI18n();
@@ -78,6 +83,7 @@ function CanvasCardView({
   } | null>(null);
   const position = dragPosition ?? card;
 
+  /** 开始拖拽画布卡片并捕获指针事件。 */
   function startDrag(event: PointerEvent<HTMLButtonElement>) {
     event.currentTarget.setPointerCapture(event.pointerId);
     dragStartRef.current = {
@@ -90,6 +96,7 @@ function CanvasCardView({
     onSelect();
   }
 
+  /** 按 12px 网格步长计算卡片拖拽预览坐标并通知父组件更新连线位置。 */
   function continueDrag(event: PointerEvent<HTMLButtonElement>) {
     const start = dragStartRef.current;
     if (!start) return;
@@ -105,6 +112,7 @@ function CanvasCardView({
     onPositionPreview(nextPosition);
   }
 
+  /** 结束卡片拖拽并持久化最终坐标。 */
   function finishDrag(event: PointerEvent<HTMLButtonElement>) {
     if (!dragStartRef.current || !dragPosition) return;
     event.currentTarget.releasePointerCapture(event.pointerId);
@@ -114,6 +122,7 @@ function CanvasCardView({
     onPositionPreview(null);
   }
 
+  /** 取消卡片拖拽并清除临时预览坐标。 */
   function cancelDrag() {
     dragStartRef.current = null;
     setDragPosition(null);
@@ -122,6 +131,7 @@ function CanvasCardView({
 
   return (
     <article
+      data-canvas-card-id={card.id}
       onMouseDown={(event) => onSelect(event.ctrlKey || event.metaKey)}
       style={{
         left: position.x,
@@ -135,10 +145,21 @@ function CanvasCardView({
           : ""
       }`}
     >
+      <button
+        type="button"
+        data-click-feedback="none"
+        onPointerDown={(event) => onStartConnect(card.id, event)}
+        aria-label={t("canvas.dragToConnect")}
+        title={t("canvas.dragToConnect")}
+        className={`absolute right-2 top-1/2 z-10 flex h-6 w-6 -translate-y-1/2 cursor-crosshair items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-solid)] text-[var(--accent)] shadow-sm transition ${selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"}`}
+      >
+        <Link2 size={11} />
+      </button>
       <div className={`ws-floating-control absolute right-2 top-2 z-10 flex items-center gap-1 rounded-full p-1 transition-opacity ${selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"}`}>
         <button
           type="button"
           onPointerDown={startDrag}
+          data-click-feedback="none"
           onPointerMove={continueDrag}
           onPointerUp={finishDrag}
           onPointerCancel={cancelDrag}
@@ -169,6 +190,7 @@ function CanvasCardView({
               })
             }
             placeholder={t("canvas.noteTitle")}
+            aria-label={t("canvas.noteTitle")}
             className="w-full border-0 bg-transparent text-lg font-semibold leading-snug text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]"
           />
           <textarea
@@ -181,6 +203,7 @@ function CanvasCardView({
               })
             }
             placeholder={t("canvas.noteBody")}
+            aria-label={t("canvas.noteBody")}
             rows={4}
             className="w-full resize-none border-0 bg-transparent text-[0.95rem] leading-6 text-[var(--text-muted)] outline-none placeholder:text-[var(--text-faint)]"
           />
@@ -223,11 +246,13 @@ function CanvasCardView({
   );
 }
 
+/** 自由构思画布主页面组件，支持卡片创建、框选对齐、贝塞尔连线、缩放平移与小地图导航。 */
 export function CanvasPage() {
   const { t } = useI18n();
   const dialog = useSoftDialog();
   const [searchParams] = useSearchParams();
   const viewportRef = useRef<HTMLDivElement>(null);
+  const boardRef = useRef<HTMLDivElement>(null);
   const cards = useCanvasStore((state) => state.cards);
   const connections = useCanvasStore((state) => state.connections);
   const zoom = useCanvasStore((state) => state.viewport.zoom);
@@ -255,6 +280,12 @@ export function CanvasPage() {
   const [connectionTarget, setConnectionTarget] = useState("");
   const [connectionLabel, setConnectionLabel] = useState("");
   const [previewPositions, setPreviewPositions] = useState<Record<string, { x: number; y: number }>>({});
+  const [connectingFrom, setConnectingFrom] = useState<{ cardId: string; x: number; y: number } | null>(null);
+  const [marquee, setMarquee] = useState<{ startX: number; startY: number; currentX: number; currentY: number } | null>(null);
+  const [scrollView, setScrollView] = useState({ left: 0, top: 0, width: 900, height: 520 });
+  const [mobileMinimapOpen, setMobileMinimapOpen] = useState(false);
+  const panRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(null);
+  const [panning, setPanning] = useState(false);
 
   const entriesById = useMemo(
     () => new Map(entries.map((entry) => [entry.id, entry])),
@@ -276,6 +307,7 @@ export function CanvasPage() {
     : [];
 
   useEffect(() => {
+    /** 处理选中卡片的键盘快捷键（复制、删除与方向键微调位置）。 */
     function handleKeyDown(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
       if (!selectedCard || target?.matches("input, textarea, select, [contenteditable=true]")) return;
@@ -310,6 +342,7 @@ export function CanvasPage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [cardsById, duplicateCard, moveCard, selectedCard, selectedCardIds, t]);
 
+  /** 计算新建卡片在当前可视区域中心的错位投放坐标。 */
   function nextCardPosition() {
     const viewport = viewportRef.current;
     if (!viewport) return { x: 80, y: 80 };
@@ -322,6 +355,7 @@ export function CanvasPage() {
     );
   }
 
+  /** 在画布当前视口中心创建一张空白便签卡片并选中它。 */
   function createNote() {
     const position = nextCardPosition();
     const id = addNoteCard(position.x, position.y);
@@ -330,6 +364,7 @@ export function CanvasPage() {
     setConnectionTarget("");
   }
 
+  /** 根据下拉框所选词条在画布上创建关联词条卡片。 */
   function createEntryCard() {
     if (!entryToAdd) return;
     const position = nextCardPosition();
@@ -340,12 +375,14 @@ export function CanvasPage() {
     setConnectionTarget("");
   }
 
+  /** 获取画布卡片用于界面展示的标题文本。 */
   function cardLabel(card: CanvasCard | undefined) {
     if (!card) return t("canvas.unknownCard");
     if (card.kind === "note") return card.title || t("canvas.untitledNote");
     return entriesById.get(card.entryId)?.title ?? t("entry.notFound");
   }
 
+  /** 在当前选中卡片与目标卡片之间建立带标签的连线。 */
   function connectSelected() {
     if (!selectedCard || !connectionTarget) return;
     addConnection(selectedCard.id, connectionTarget, connectionLabel);
@@ -353,6 +390,7 @@ export function CanvasPage() {
     setConnectionLabel("");
   }
 
+  /** 弹出确认后清空画布上的所有卡片、连线及选中状态。 */
   async function resetCanvas() {
     if (!cards.length || await dialog.confirm({ message: t("canvas.clearConfirm"), danger: true, confirmLabel: t("canvas.clear") })) {
       clearCanvas();
@@ -362,6 +400,7 @@ export function CanvasPage() {
     }
   }
 
+  /** 调整画布缩放比例并在缩放后保持当前视口中心对齐。 */
   function changeZoom(nextZoom: number) {
     const viewport = viewportRef.current;
     const clamped = clampCanvasZoom(nextZoom);
@@ -378,6 +417,147 @@ export function CanvasPage() {
     });
   }
 
+  /** 将屏幕客户端坐标转换为受画布边界约束的逻辑画布坐标。 */
+  function boardPoint(clientX: number, clientY: number) {
+    const rect = boardRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return {
+      x: Math.max(0, Math.min(CANVAS_WIDTH, (clientX - rect.left) / zoom)),
+      y: Math.max(0, Math.min(CANVAS_HEIGHT, (clientY - rect.top) / zoom)),
+    };
+  }
+
+  /** 从卡片连接端口发起拖拽连线并由视口捕获指针事件。 */
+  function startPortConnect(cardId: string, event: PointerEvent<HTMLButtonElement>) {
+    event.stopPropagation();
+    event.preventDefault();
+    const point = boardPoint(event.clientX, event.clientY);
+    setConnectingFrom({ cardId, x: point.x, y: point.y });
+    viewportRef.current?.setPointerCapture(event.pointerId);
+  }
+
+  /** 将所有卡片按三列网格自动排布，注册撤销回调并适配视口范围。 */
+  function autoTidyGrid() {
+    if (!cards.length) return;
+    const previous = cards.map((card) => ({ id: card.id, x: card.x, y: card.y }));
+    const sorted = [...cards].sort((left, right) => left.y - right.y || left.x - right.x);
+    sorted.forEach((card, index) => {
+      const target = clampCanvasPosition(
+        80 + (index % 3) * 320,
+        80 + Math.floor(index / 3) * 240,
+      );
+      moveCard(card.id, target.x, target.y);
+    });
+    useUndoStore.getState().show(t("canvas.autoTidy"), () => {
+      for (const pos of previous) moveCard(pos.id, pos.x, pos.y);
+    });
+    fitCanvasContent();
+  }
+
+  /** 响应画布空白区域指针按下事件，启动 Shift 框选或画布滚动平移。 */
+  function startPan(event: PointerEvent<HTMLDivElement>) {
+    const target = event.target as HTMLElement;
+    if (event.button !== 1 && target.closest("article, button, input, textarea, select")) return;
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    if (event.shiftKey && event.button === 0) {
+      const point = boardPoint(event.clientX, event.clientY);
+      setMarquee({ startX: point.x, startY: point.y, currentX: point.x, currentY: point.y });
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+    panRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      scrollLeft: viewport.scrollLeft,
+      scrollTop: viewport.scrollTop,
+    };
+    setPanning(true);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  /** 根据当前交互模式处理指针移动（拖拽连线终点、框选矩形或视口平移）。 */
+  function movePan(event: PointerEvent<HTMLDivElement>) {
+    if (connectingFrom) {
+      const point = boardPoint(event.clientX, event.clientY);
+      setConnectingFrom({ cardId: connectingFrom.cardId, x: point.x, y: point.y });
+      return;
+    }
+    if (marquee) {
+      const point = boardPoint(event.clientX, event.clientY);
+      setMarquee({ ...marquee, currentX: point.x, currentY: point.y });
+      return;
+    }
+    const pan = panRef.current;
+    const viewport = viewportRef.current;
+    if (!pan || !viewport) return;
+    viewport.scrollLeft = pan.scrollLeft - (event.clientX - pan.startX);
+    viewport.scrollTop = pan.scrollTop - (event.clientY - pan.startY);
+  }
+
+  /** 结束连线拖拽、框选命中结算或画布平移并释放指针捕获。 */
+  function endPan(event: PointerEvent<HTMLDivElement>) {
+    if (connectingFrom) {
+      const elements = document.elementsFromPoint(event.clientX, event.clientY);
+      const targetEl = elements.find((el) => el instanceof HTMLElement && el.dataset.canvasCardId);
+      const targetId = targetEl instanceof HTMLElement ? targetEl.dataset.canvasCardId : undefined;
+      if (targetId && targetId !== connectingFrom.cardId) {
+        addConnection(connectingFrom.cardId, targetId, "");
+      }
+      setConnectingFrom(null);
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      return;
+    }
+    if (marquee) {
+      const minX = Math.min(marquee.startX, marquee.currentX);
+      const maxX = Math.max(marquee.startX, marquee.currentX);
+      const minY = Math.min(marquee.startY, marquee.currentY);
+      const maxY = Math.max(marquee.startY, marquee.currentY);
+      if (maxX - minX > 6 || maxY - minY > 6) {
+        const hitIds = cards
+          .filter((card) => card.x + CANVAS_CARD_WIDTH >= minX && card.x <= maxX && card.y + 180 >= minY && card.y <= maxY)
+          .map((card) => card.id);
+        setSelectedCardIds(new Set(hitIds));
+        setSelectedCardId(hitIds[0] ?? null);
+      }
+      setMarquee(null);
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      return;
+    }
+    if (!panRef.current) return;
+    panRef.current = null;
+    setPanning(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  /** 响应 Ctrl/Meta + 滚轮手势缩放画布。 */
+  function handleWheelZoom(event: WheelEvent<HTMLDivElement>) {
+    if (!(event.ctrlKey || event.metaKey)) return;
+    event.preventDefault();
+    changeZoom(zoom + (event.deltaY < 0 ? 0.08 : -0.08));
+  }
+
+  /** 双击画布空白处时在点击位置新建一张便签卡片。 */
+  function handleBoardDoubleClick(event: ReactMouseEvent<HTMLDivElement>) {
+    if ((event.target as HTMLElement).closest("article")) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const pos = clampCanvasPosition(
+      (event.clientX - rect.left) / zoom - CANVAS_CARD_WIDTH / 2,
+      (event.clientY - rect.top) / zoom - 80,
+    );
+    const id = addNoteCard(pos.x, pos.y);
+    setSelectedCardId(id);
+    setSelectedCardIds(new Set([id]));
+    setConnectionTarget("");
+  }
+
+  /** 计算所有卡片包围盒并调整缩放与滚动位置，使内容完整居中显示。 */
   function fitCanvasContent() {
     const viewport = viewportRef.current;
     if (!viewport || !cards.length) return;
@@ -406,6 +586,7 @@ export function CanvasPage() {
 
   return (
     <MotionPage className="space-y-4">
+      <h1 className="sr-only">{t("nav.canvas")}</h1>
       <div className="ws-workbench flex-wrap">
         <div className="ws-workbench-meta">
           <p>
@@ -484,14 +665,34 @@ export function CanvasPage() {
               </button>
             </div>
             {cards.length ? (
-              <button
-                type="button"
-                onClick={fitCanvasContent}
-                className="flex h-10 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-3 text-xs font-semibold text-[var(--text-muted)] transition hover:bg-[var(--surface-raised)] hover:text-[var(--text)]"
-              >
-                <Scan size={15} />
-                {t("canvas.fitContent")}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={autoTidyGrid}
+                  className="flex h-10 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-3 text-xs font-semibold text-[var(--text-muted)] transition hover:bg-[var(--surface-raised)] hover:text-[var(--text)]"
+                >
+                  <LayoutGrid size={15} />
+                  {t("canvas.autoTidy")}
+                </button>
+                <button
+                  type="button"
+                  onClick={fitCanvasContent}
+                  className="flex h-10 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-3 text-xs font-semibold text-[var(--text-muted)] transition hover:bg-[var(--surface-raised)] hover:text-[var(--text)]"
+                >
+                  <Scan size={15} />
+                  {t("canvas.fitContent")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileMinimapOpen((open) => !open)}
+                  aria-label={t("canvas.minimap")}
+                  title={t("canvas.minimap")}
+                  aria-pressed={mobileMinimapOpen}
+                  className={`flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text-muted)] transition hover:bg-[var(--surface-raised)] hover:text-[var(--text)] sm:hidden ${mobileMinimapOpen ? "ws-chip-active" : ""}`}
+                >
+                  <GripHorizontal size={15} />
+                </button>
+              </>
             ) : null}
           </div>
         </div>
@@ -560,7 +761,16 @@ export function CanvasPage() {
       <section className="ws-viewport">
         <div
           ref={viewportRef}
-          className="h-[68dvh] min-h-[28rem] overflow-auto bg-[var(--bg-subtle)] lg:h-[72vh] lg:min-h-[32rem]"
+          onPointerDown={startPan}
+          onPointerMove={movePan}
+          onPointerUp={endPan}
+          onPointerCancel={endPan}
+          onScroll={(event) => {
+            const el = event.currentTarget;
+            setScrollView({ left: el.scrollLeft, top: el.scrollTop, width: el.clientWidth, height: el.clientHeight });
+          }}
+          onWheel={handleWheelZoom}
+          className={`h-[68dvh] min-h-[28rem] overflow-auto bg-[var(--bg-subtle)] lg:h-[72vh] lg:min-h-[32rem] ${connectingFrom || marquee ? "cursor-crosshair select-none" : panning ? "cursor-grabbing select-none" : "cursor-grab"}`}
           aria-label={t("canvas.workspace")}
           aria-describedby="canvas-keyboard-help"
         >
@@ -569,6 +779,8 @@ export function CanvasPage() {
             className="relative"
           >
             <div
+              ref={boardRef}
+              onDoubleClick={handleBoardDoubleClick}
               style={{
                 width: CANVAS_WIDTH,
                 height: CANVAS_HEIGHT,
@@ -601,28 +813,65 @@ export function CanvasPage() {
                   const y1 = from.y + CANVAS_CARD_CENTER_Y;
                   const x2 = to.x + CANVAS_CARD_WIDTH / 2;
                   const y2 = to.y + CANVAS_CARD_CENTER_Y;
+                  const dx = x2 - x1;
+                  const curveLead = Math.abs(dx) < 40 ? 48 : dx * 0.45;
+                  const cx1 = x1 + curveLead;
+                  const cx2 = x2 - curveLead;
+                  const midX = (x1 + 3 * cx1 + 3 * cx2 + x2) / 8;
+                  const midY = (y1 + y2) / 2;
                   const label = connection.label?.trim();
                   const labelWidth = Math.min(180, Math.max(42, (label?.length ?? 0) * 7 + 18));
                   return (
                     <g key={connection.id}>
-                    <line
-                      x1={from.x + CANVAS_CARD_WIDTH / 2}
-                      y1={from.y + CANVAS_CARD_CENTER_Y}
-                      x2={to.x + CANVAS_CARD_WIDTH / 2}
-                      y2={to.y + CANVAS_CARD_CENTER_Y}
+                    <path
+                      d={`M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`}
+                      fill="none"
                       stroke="var(--accent)"
                       strokeOpacity="0.68"
                       strokeWidth="2"
                       markerEnd="url(#canvas-arrow)"
                     />
-                    {label ? <g transform={`translate(${(x1 + x2) / 2} ${(y1 + y2) / 2})`}>
+                    {label ? <g transform={`translate(${midX} ${midY})`}>
                       <rect x={-labelWidth / 2} y="-12" width={labelWidth} height="24" rx="12" fill="var(--surface-solid)" stroke="var(--border-strong)" />
                       <text textAnchor="middle" dominantBaseline="central" fill="var(--text-muted)" fontSize="11" fontWeight="600">{label.length > 22 ? `${label.slice(0, 21)}…` : label}</text>
                     </g> : null}
                     </g>
                   );
                 })}
+                {connectingFrom ? (() => {
+                  const source = cardsById.get(connectingFrom.cardId);
+                  if (!source) return null;
+                  const live = { ...source, ...previewPositions[source.id] };
+                  const x1 = live.x + CANVAS_CARD_WIDTH - 12;
+                  const y1 = live.y + CANVAS_CARD_CENTER_Y;
+                  const x2 = connectingFrom.x;
+                  const y2 = connectingFrom.y;
+                  const dx = x2 - x1;
+                  const lead = Math.max(36, Math.abs(dx) * 0.45);
+                  return (
+                    <path
+                      d={`M ${x1} ${y1} C ${x1 + lead} ${y1}, ${x2 - lead} ${y2}, ${x2} ${y2}`}
+                      fill="none"
+                      stroke="var(--accent)"
+                      strokeWidth="2.5"
+                      strokeDasharray="6 4"
+                      markerEnd="url(#canvas-arrow)"
+                    />
+                  );
+                })() : null}
               </svg>
+
+              {marquee ? (
+                <div
+                  className="pointer-events-none absolute z-30 rounded border border-[var(--accent)] bg-[var(--accent-soft)]"
+                  style={{
+                    left: Math.min(marquee.startX, marquee.currentX),
+                    top: Math.min(marquee.startY, marquee.currentY),
+                    width: Math.abs(marquee.currentX - marquee.startX),
+                    height: Math.abs(marquee.currentY - marquee.startY),
+                  }}
+                />
+              ) : null}
 
               {cards.map((card) => (
                 <CanvasCardView
@@ -651,6 +900,7 @@ export function CanvasPage() {
                     delete next[card.id];
                     return next;
                   })}
+                  onStartConnect={startPortConnect}
                   onDelete={() => {
                     removeCanvasCardsWithUndo([card.id], cardLabel(card));
                     setSelectedCardIds((current) => {
@@ -666,11 +916,67 @@ export function CanvasPage() {
             </div>
           </div>
         </div>
+        {cards.length > 0 ? (
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label={t("canvas.minimap")}
+            title={t("canvas.minimap")}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                fitCanvasContent();
+              }
+            }}
+            onClick={(event) => {
+              const viewport = viewportRef.current;
+              if (!viewport) return;
+              const rect = event.currentTarget.getBoundingClientRect();
+              const worldX = ((event.clientX - rect.left) / rect.width) * CANVAS_WIDTH;
+              const worldY = ((event.clientY - rect.top) / rect.height) * CANVAS_HEIGHT;
+              viewport.scrollTo({
+                left: worldX * zoom - viewport.clientWidth / 2,
+                top: worldY * zoom - viewport.clientHeight / 2,
+                behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+              });
+            }}
+            style={{ width: 160, height: 96 }}
+            className={`ws-floating-control absolute bottom-3 right-3 z-20 cursor-pointer overflow-hidden p-1 ${mobileMinimapOpen ? "block" : "hidden sm:block"}`}
+          >
+            <svg viewBox={`0 0 ${CANVAS_WIDTH} ${CANVAS_HEIGHT}`} className="h-full w-full">
+              {cards.map((card) => (
+                <rect
+                  key={card.id}
+                  x={card.x}
+                  y={card.y}
+                  width={CANVAS_CARD_WIDTH}
+                  height={160}
+                  rx={14}
+                  fill={selectedCardIds.has(card.id) ? "var(--accent)" : CARD_COLORS[card.color]}
+                  fillOpacity={selectedCardIds.has(card.id) ? 0.9 : 0.65}
+                />
+              ))}
+              <rect
+                x={scrollView.left / zoom}
+                y={scrollView.top / zoom}
+                width={scrollView.width / zoom}
+                height={scrollView.height / zoom}
+                fill="none"
+                stroke="var(--accent)"
+                strokeWidth={28}
+              />
+            </svg>
+          </div>
+        ) : null}
         <p id="canvas-keyboard-help" className="sr-only">{t("canvas.keyboardHelp")}</p>
         {!cards.length ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6 text-center">
             <div className="ws-empty-state w-full max-w-md">
+              <StickyNote size={26} strokeWidth={1.5} className="mx-auto mb-3 text-[var(--accent)]" aria-hidden="true" />
               <h3 className="text-sm font-semibold text-[var(--text-muted)]">{t("canvas.empty")}</h3>
+              <p className="mt-2 text-xs text-[var(--text-faint)]">
+                {t("canvas.doubleClickHint")} · {t("canvas.panHint")}
+              </p>
             </div>
           </div>
         ) : null}

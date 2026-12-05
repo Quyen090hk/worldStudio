@@ -2,7 +2,18 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { indexedDbStateStorage } from "../../../shared/storage/database";
 
+const REGISTRY_STORAGE_NAME = "world-studio.world-registry.v1";
+const REGISTRY_VERSION = 3;
+
 export type WorldRecord = { id: string; name: string; description: string; createdAt: string; updatedAt: string; archived?: boolean };
+
+/** 在展示新的活跃世界前持久化完整的目标世界注册表。 */
+export function stageWorldRegistry(worlds: WorldRecord[], activeWorldId: string) {
+  return indexedDbStateStorage.setItem(REGISTRY_STORAGE_NAME, JSON.stringify({
+    state: { worlds, activeWorldId },
+    version: REGISTRY_VERSION,
+  }));
+}
 type WorldRegistryStore = {
   activeWorldId: string;
   worlds: WorldRecord[];
@@ -23,9 +34,9 @@ export const useWorldRegistryStore = create<WorldRegistryStore>()(
       replace: (worlds, activeWorldId) => set({ worlds, activeWorldId }),
     }),
     {
-      name: "world-studio.world-registry.v1",
+      name: REGISTRY_STORAGE_NAME,
       storage: createJSONStorage(() => indexedDbStateStorage),
-      version: 3,
+      version: REGISTRY_VERSION,
       migrate: (persisted) => {
         const state = persisted && typeof persisted === "object"
           ? persisted as Partial<WorldRegistryStore>

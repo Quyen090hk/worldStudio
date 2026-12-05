@@ -2,6 +2,7 @@ import type { Editor } from "@tiptap/react";
 
 import { useI18n } from "../../../../shared/i18n";
 
+/** 光标位于表格内时展示的行列增删与删除表格浮动操作栏 */
 export function EditorTableMenu({ editor }: { editor: Editor }) {
   const { t } = useI18n();
 

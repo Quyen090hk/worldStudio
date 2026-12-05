@@ -1,10 +1,12 @@
 import { lazy, Suspense, useState } from "react";
 
 import { useI18n } from "../../../shared/i18n";
+import { EditorLoading } from "../../../shared/components/WorkspaceLoading";
 import { EditorRecoveryBoundary } from "./EditorRecoveryBoundary";
 import { RecoveryContentEditor } from "./RecoveryContentEditor";
 import type { ReferenceEntry } from "./EntryReferenceMenu";
 import type { EntryType } from "../types";
+import type { Editor } from "@tiptap/react";
 
 type AdvancedEditorSurfaceProps = {
   entryId: string;
@@ -12,9 +14,12 @@ type AdvancedEditorSurfaceProps = {
   onChange: (value: string) => void;
   placeholder: string;
   referenceEntries: ReferenceEntry[];
-  entryType: EntryType;
+  entryType?: EntryType;
+  onAiAssist?: (editor: Editor) => void;
+  aiAssistLabel?: string;
 };
 
+/** 创建延迟加载富文本编辑器的 React.lazy 包装组件 */
 function createLazyEditor() {
   return lazy(() =>
     import("./RichTextEditor").then((module) => ({
@@ -27,6 +32,7 @@ function createLazyEditor() {
 // is what makes retry genuine instead of replaying React's cached rejection.
 const lazyEditorAttempts = Array.from({ length: 6 }, createLazyEditor);
 
+/** 高级富文本编辑器容器组件，提供懒加载、错误恢复边界与重试能力 */
 export function AdvancedEditorSurface({
   entryId,
   value,
@@ -34,11 +40,14 @@ export function AdvancedEditorSurface({
   placeholder,
   referenceEntries,
   entryType,
+  onAiAssist,
+  aiAssistLabel,
 }: AdvancedEditorSurfaceProps) {
   const { t } = useI18n();
   const [attempt, setAttempt] = useState(0);
   const LazyEditor = lazyEditorAttempts[Math.min(attempt, lazyEditorAttempts.length - 1)];
 
+  /** 切换到下一个懒加载尝试槽位以重新触发模块导入 */
   function retry() {
     // React.lazy retains a rejected promise. A new component type is required
     // for a real second import attempt after the dev server or network recovers.
@@ -60,11 +69,7 @@ export function AdvancedEditorSurface({
     >
       <Suspense
         fallback={
-          <div
-            aria-busy="true"
-            aria-label={t("editor.loading")}
-            className="mx-auto min-h-[36rem] w-full max-w-5xl animate-pulse rounded-[.75rem] border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface-solid)_72%,transparent)]"
-          />
+          <EditorLoading message={t("editor.loading")} />
         }
       >
         <LazyEditor
@@ -74,6 +79,8 @@ export function AdvancedEditorSurface({
           placeholder={placeholder}
           referenceEntries={referenceEntries}
           entryType={entryType}
+          onAiAssist={onAiAssist}
+          aiAssistLabel={aiAssistLabel}
         />
       </Suspense>
     </EditorRecoveryBoundary>

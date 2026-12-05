@@ -39,6 +39,7 @@ export type GraphSettingsStore = GraphSettings & {
   removeGroup: (id: string) => void;
 };
 
+/** 生成图谱分组配置的唯一标识符。 */
 function createGroupId() {
   return typeof crypto !== "undefined" && crypto.randomUUID
     ? `graph-group-${crypto.randomUUID()}`

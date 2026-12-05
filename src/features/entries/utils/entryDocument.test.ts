@@ -154,4 +154,10 @@ describe("entry document codec", () => {
     expect(valid.document.content?.[0].attrs?.kind).toBe("culture");
     expect(repaired.document.content?.[0].attrs?.kind).toBe("canon");
   });
+
+  it("sanitizes raw untrusted HTML and event-handler XSS payloads in entryContentToHtml", () => {
+    expect(entryContentToHtml('<img src="x" onerror="alert(1)">')).not.toContain("<img");
+    expect(entryContentToHtml('<p><img src="x" onerror="alert(1)">Safe text</p>')).toBe("<p>Safe text</p>");
+    expect(entryContentToHtml('<script>window.__pwn = 1</script><p>After</p>')).not.toContain("<script");
+  });
 });

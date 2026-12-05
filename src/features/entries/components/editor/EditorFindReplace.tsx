@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../../shared/i18n";
 import { findDocumentTextMatches, type DocumentTextMatch } from "../../utils/documentSearch";
 
+/** 文档内查找与替换面板组件，支持匹配高亮、上下跳转及单条/全部替换 */
 export function EditorFindReplace({
   editor,
   onClose,
@@ -21,6 +22,7 @@ export function EditorFindReplace({
 
   useEffect(() => {
     inputRef.current?.focus();
+    /** 递增修订版本号以在文档更新后重新计算匹配结果 */
     const update = () => setRevision((value) => value + 1);
     editor.on("update", update);
     return () => {
@@ -51,12 +53,14 @@ export function EditorFindReplace({
     };
   }, [activeIndex, editor, matches]);
 
+  /** 将当前激活的匹配文本替换为目标内容 */
   function replaceCurrent() {
     const match = matches[safeActiveIndex];
     if (!match) return;
     editor.chain().focus().setTextSelection(match).insertContent(replacement).run();
   }
 
+  /** 按逆序位置一次性替换文档中的全部匹配项 */
   function replaceAll() {
     if (!matches.length) return;
     const transaction = editor.state.tr;

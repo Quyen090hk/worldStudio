@@ -1,22 +1,40 @@
-import { useEffect, useRef } from "react";
+import { Component, lazy, Suspense, useEffect, useRef, type ReactNode } from "react";
+import { AnimatePresence } from "motion/react";
 import { Outlet, useLocation } from "react-router-dom";
 
-import { EntryDrawer } from "../../features/entries/components/EntryDrawer";
+import { useEntryStore } from "../../features/entries/stores/useEntryStore";
 import { useWorldStore } from "../../features/world/stores/useWorldStore";
 import { useWorldRegistryStore } from "../../features/world/stores/useWorldRegistryStore";
-import { WorldSetupPage } from "../../features/world/WorldSetupPage";
 import { useI18n } from "../i18n";
 import { moduleForPath } from "../navigation/modules";
 import { RouteErrorBoundary } from "./RouteErrorBoundary";
 import { Topbar } from "./Topbar";
 import { UndoToast } from "./UndoToast";
-import { IdleFrontispiece } from "./IdleFrontispiece";
+import { EntryDrawerHost } from "./EntryDrawerHost";
+import { WorkspaceLoading } from "./WorkspaceLoading";
 
+const WorldSetupPage = lazy(() => import("../../features/world/WorldSetupPage").then((module) => ({ default: module.WorldSetupPage })));
+const IdleFrontispiece = lazy(() => import("./IdleFrontispiece").then((module) => ({ default: module.IdleFrontispiece })));
+
+// An optional idle screen must never interrupt the working document if its
+// deferred download fails, for example after the user goes offline.
+class OptionalIdleScreen extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  /** 捕获懒加载空闲屏异常并标记失败状态，避免影响主工作区渲染。 */
+  static getDerivedStateFromError() { return { failed: true }; }
+  /** 若空闲屏加载失败则降级为空，否则正常渲染子内容。 */
+  render() { return this.state.failed ? null : this.props.children; }
+}
+
+/** 应用主布局组件：负责全局顶栏、路由出口、条目抽屉、撤销提示及空闲扉页的整体编排。 */
 export function AppLayout() {
   const { t } = useI18n();
   const location = useLocation();
   const worldName = useWorldStore((state) => state.profile.name);
-  const hasWorld = useWorldRegistryStore((state) => state.worlds.length > 0);
+  const hasWorld = useWorldRegistryStore((state) =>
+    state.worlds.some((world) => world.id === state.activeWorldId),
+  );
+  const drawerOpen = useEntryStore((state) => state.drawerOpen);
   const initialRoute = useRef(true);
   const currentModule = moduleForPath(location.pathname);
 
@@ -32,11 +50,12 @@ export function AppLayout() {
     document.getElementById("main-content")?.focus({ preventScroll: true });
   }, [location.pathname]);
 
-  if (!hasWorld) return <WorldSetupPage />;
+  if (!hasWorld) return <RouteErrorBoundary><Suspense fallback={<WorkspaceLoading message={t("worldSetup.title")} />}><WorldSetupPage /></Suspense></RouteErrorBoundary>;
 
   return (
     <div className="min-h-screen text-[var(--text)]">
       <a
+        data-entry-drawer-background
         href="#main-content"
         className="fixed left-4 top-3 z-[70] -translate-y-20 rounded-full bg-[var(--button-primary-bg)] px-4 py-2 text-sm font-semibold text-[var(--button-primary-text)] shadow-xl transition-transform focus:translate-y-0"
       >
@@ -47,7 +66,7 @@ export function AppLayout() {
         {t(currentModule.label)}
       </span>
 
-      <div className="flex min-h-screen flex-col">
+      <div data-entry-drawer-background className="flex min-h-screen flex-col">
           <Topbar />
 
           <main
@@ -63,9 +82,11 @@ export function AppLayout() {
           </main>
       </div>
 
-      <EntryDrawer />
+      <AnimatePresence>
+        {drawerOpen ? <EntryDrawerHost key="entry-drawer" /> : null}
+      </AnimatePresence>
       <UndoToast />
-      <IdleFrontispiece />
+      <OptionalIdleScreen><Suspense fallback={null}><IdleFrontispiece /></Suspense></OptionalIdleScreen>
     </div>
   );
 }

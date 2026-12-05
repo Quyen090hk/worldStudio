@@ -5,62 +5,104 @@ import { useMapStore } from "../../map/stores/useMapStore";
 import { useTimelineStore } from "../../timeline/stores/useTimelineStore";
 import { useEntryStore } from "../stores/useEntryStore";
 
-export function deleteEntryCascade(entryId: string) {
-  const entryState = useEntryStore.getState();
-  const entryIndex = entryState.entries.findIndex((entry) => entry.id === entryId);
-  const entry = entryState.entries[entryIndex];
-  if (!entry) return;
+/** 原子级联删除一个或多个词条及其关联数据（关系、时间轴、地图标记、画布卡片），并支持单次撤销恢复。 */
+export function deleteEntriesCascade(entryIds: string[], undoLabel?: string) {
+  const uniqueIds = Array.from(new Set(entryIds));
+  if (uniqueIds.length === 0) return;
 
+  const entryState = useEntryStore.getState();
+  const targetEntries = uniqueIds
+    .map((id) => {
+      const index = entryState.entries.findIndex((entry) => entry.id === id);
+      const entry = index >= 0 ? entryState.entries[index] : undefined;
+      return entry ? { index, entry } : null;
+    })
+    .filter((item): item is { index: number; entry: (typeof entryState.entries)[number] } => item !== null)
+    .sort((left, right) => left.index - right.index);
+
+  if (targetEntries.length === 0) return;
+
+  const targetIdSet = new Set(targetEntries.map((item) => item.entry.id));
   const relationships = useRelationshipStore.getState().relationships.filter(
-    (item) => item.sourceEntryId === entryId || item.targetEntryId === entryId,
+    (item) => targetIdSet.has(item.sourceEntryId) || targetIdSet.has(item.targetEntryId),
   );
   const timelineItems = useTimelineStore.getState().items.filter(
-    (item) => item.entryId === entryId,
+    (item) => item.entryId !== null && targetIdSet.has(item.entryId),
   );
-  const markerIds = useMapStore.getState().markers
-    .filter((marker) => marker.entryIds.includes(entryId))
-    .map((marker) => marker.id);
+  const removedMarkerEntryIds = new Map<string, string[]>();
+  for (const marker of useMapStore.getState().markers) {
+    const matched = marker.entryIds.filter((id) => targetIdSet.has(id));
+    if (matched.length > 0) removedMarkerEntryIds.set(marker.id, matched);
+  }
   const canvasCards = useCanvasStore.getState().cards.filter(
-    (card) => card.kind === "entry" && card.entryId === entryId,
+    (card) => card.kind === "entry" && targetIdSet.has(card.entryId),
   );
   const removedCardIds = new Set(canvasCards.map((card) => card.id));
   const canvasConnections = useCanvasStore.getState().connections.filter(
     (item) => removedCardIds.has(item.fromCardId) || removedCardIds.has(item.toCardId),
   );
 
-  useRelationshipStore.getState().deleteRelationshipsForEntry(entryId);
-  useTimelineStore.getState().deleteItemsForEntry(entryId);
-  useMapStore.getState().removeEntryReferences(entryId);
-  useCanvasStore.getState().removeEntryCards(entryId);
-  useEntryStore.getState().deleteEntry(entryId);
+  for (const { entry } of targetEntries) {
+    useRelationshipStore.getState().deleteRelationshipsForEntry(entry.id);
+    useTimelineStore.getState().deleteItemsForEntry(entry.id);
+    useMapStore.getState().removeEntryReferences(entry.id);
+    useCanvasStore.getState().removeEntryCards(entry.id);
+    useEntryStore.getState().deleteEntry(entry.id);
+  }
 
-  useUndoStore.getState().show(entry.title, () => {
+  const label = undoLabel ?? (targetEntries.length === 1 ? targetEntries[0].entry.title : `${targetEntries.length}`);
+  useUndoStore.getState().show(label, () => {
     useEntryStore.setState((state) => {
-      if (state.entries.some((item) => item.id === entry.id)) return state;
       const entries = [...state.entries];
-      entries.splice(Math.min(entryIndex, entries.length), 0, entry);
+      for (const { index, entry } of targetEntries) {
+        if (entries.some((item) => item.id === entry.id)) continue;
+        entries.splice(Math.min(index, entries.length), 0, entry);
+      }
       return { entries };
     });
     useRelationshipStore.setState((state) => ({
-      relationships: [...state.relationships, ...relationships.filter((item) => !state.relationships.some((current) => current.id === item.id))],
+      relationships: [
+        ...state.relationships,
+        ...relationships.filter((item) => !state.relationships.some((current) => current.id === item.id)),
+      ],
     }));
     useTimelineStore.setState((state) => ({
-      items: [...state.items, ...timelineItems.filter((item) => !state.items.some((current) => current.id === item.id))],
+      items: [
+        ...state.items,
+        ...timelineItems.filter((item) => !state.items.some((current) => current.id === item.id)),
+      ],
     }));
     useMapStore.setState((state) => ({
-      markers: state.markers.map((marker) =>
-        markerIds.includes(marker.id) && !marker.entryIds.includes(entryId)
-          ? { ...marker, entryIds: [...marker.entryIds, entryId] }
-          : marker,
-      ),
+      markers: state.markers.map((marker) => {
+        const restoreIds = removedMarkerEntryIds.get(marker.id);
+        if (!restoreIds) return marker;
+        const missing = restoreIds.filter((id) => !marker.entryIds.includes(id));
+        return missing.length ? { ...marker, entryIds: [...marker.entryIds, ...missing] } : marker;
+      }),
     }));
     useCanvasStore.setState((state) => {
-      const cards = [...state.cards, ...canvasCards.filter((card) => !state.cards.some((current) => current.id === card.id))];
+      const cards = [
+        ...state.cards,
+        ...canvasCards.filter((card) => !state.cards.some((current) => current.id === card.id)),
+      ];
       const cardIds = new Set(cards.map((card) => card.id));
       return {
         cards,
-        connections: [...state.connections, ...canvasConnections.filter((item) => cardIds.has(item.fromCardId) && cardIds.has(item.toCardId) && !state.connections.some((current) => current.id === item.id))],
+        connections: [
+          ...state.connections,
+          ...canvasConnections.filter(
+            (item) =>
+              cardIds.has(item.fromCardId) &&
+              cardIds.has(item.toCardId) &&
+              !state.connections.some((current) => current.id === item.id),
+          ),
+        ],
       };
     });
   });
+}
+
+/** 级联删除单个词条及其所有关联数据。 */
+export function deleteEntryCascade(entryId: string) {
+  deleteEntriesCascade([entryId]);
 }

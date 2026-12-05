@@ -1,9 +1,11 @@
 import type { Locale } from "../../../shared/i18n";
 
+/** 格式化词条日期时间（`formatEntryDateTime` 的别名）。 */
 export function formatEntryDate(value: string, locale: Locale = "en-US") {
   return formatEntryDateTime(value, locale);
 }
 
+/** 按指定语言区域将日期字符串格式化为 `YYYY/MM/DD HH:mm` 形式。 */
 export function formatEntryDateTime(value: string, locale: Locale = "en-US") {
   const date = new Date(value);
 
@@ -21,6 +23,7 @@ export function formatEntryDateTime(value: string, locale: Locale = "en-US") {
   }).format(date);
 }
 
+/** 将日期字符串格式化为相对时间（刚刚/分钟前/小时分钟前），超过一天回退为完整日期时间。 */
 export function formatEntryRelative(value: string, locale: Locale = "en-US") {
   const date = new Date(value);
 

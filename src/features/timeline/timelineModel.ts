@@ -9,14 +9,6 @@ import type {
 } from "./types";
 import type { Locale } from "../../shared/i18n";
 
-export const TIMELINE_TYPE_COLORS: Record<EntryType, string> = {
-  Character: "#9b8ac4",
-  Location: "#82a672",
-  Organization: "#6f9eae",
-  Item: "#c99a4b",
-  Event: "#c67368",
-};
-
 export const DEFAULT_TIMELINE_LANES: TimelineLane[] = [
   { id: "Politics & Power", name: "Politics & Power", color: "#8e78a8" },
   { id: "Conflict", name: "Conflict", color: "#b75b57" },
@@ -33,15 +25,16 @@ export const DEFAULT_WORLD_YEAR_FORMAT: WorldYearFormat = {
   zeroLabel: "0",
 };
 
+/** 判断给定泳道是否为系统内置默认分类泳道。 */
 export function isDefaultTimelineLane(lane: Pick<TimelineLane, "id" | "name">) {
   return lane.id === lane.name && DEFAULT_TIMELINE_LANES.some((item) => item.id === lane.id);
 }
 
-export const TIMELINE_CATEGORIES = DEFAULT_TIMELINE_LANES.map((lane) => lane.id);
 export const TIMELINE_CATEGORY_COLORS = Object.fromEntries(
   DEFAULT_TIMELINE_LANES.map((lane) => [lane.id, lane.color]),
 ) as Record<string, string>;
 
+/** 根据词条类型推断兼容旧数据的时间线默认分类。 */
 function defaultCategory(type: EntryType): TimelineCategory {
   if (type === "Character") return "Lives";
   if (type === "Location") return "Exploration";
@@ -67,6 +60,7 @@ export type ResolvedTimelineItem = {
   certainty: TimelineCertainty;
 };
 
+/** 将时间线条目与关联关系合并解析为统一的可渲染时间线项目列表。 */
 export function resolveTimelineItems(
   items: TimelineItem[],
   entries: Entry[],
@@ -78,7 +72,12 @@ export function resolveTimelineItems(
   const entryItems = items.flatMap<ResolvedTimelineItem>((item) => {
     const entry = item.entryId ? entriesById.get(item.entryId) : undefined;
     if (item.entryId && !entry) return [];
-    const category = item.category ?? (entry ? defaultCategory(entry.type) : "Other");
+    const requestedCategory = item.category ?? (entry ? defaultCategory(entry.type) : "Other");
+    // Legacy records derive their lane from the entry type. That default lane
+    // can be removed later, so keep those records visible in a remaining lane.
+    const category = laneColors.has(requestedCategory)
+      ? requestedCategory
+      : lanes[0]?.id ?? requestedCategory;
     return [
       {
         id: item.id,
@@ -141,6 +140,7 @@ export function resolveTimelineItems(
   return [...entryItems, ...relationshipItems];
 }
 
+/** 根据当前屏幕跨越年数计算适合刻度尺显示的规整年份步长。 */
 export function niceYearStep(yearsPerScreen: number) {
   const rough = yearsPerScreen / 8;
   const power = 10 ** Math.floor(Math.log10(Math.max(rough, 0.0001)));
@@ -150,6 +150,7 @@ export function niceYearStep(yearsPerScreen: number) {
   return multiple * power;
 }
 
+/** 按世界纪年格式配置将数值年份格式化为可读字符串。 */
 export function formatWorldYear(
   year: number,
   locale: Locale = "en-US",

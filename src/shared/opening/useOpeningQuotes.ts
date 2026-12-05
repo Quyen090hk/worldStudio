@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n";
+import { safeGetLocalStorage, safeSetLocalStorage } from "../storage/safeStorage";
 import {
   addCustomOpeningQuote,
   getOpeningQuotes,
@@ -12,15 +13,17 @@ import {
 
 const favoritesKey = "world-studio-favorite-quotes";
 
+/** 从 localStorage 读取指定语言下已收藏的开屏引语索引列表。 */
 function readFavorites(locale: string) {
   try {
-    const value = JSON.parse(localStorage.getItem(`${favoritesKey}.${locale}`) ?? "[]");
+    const value = JSON.parse(safeGetLocalStorage(`${favoritesKey}.${locale}`) ?? "[]");
     return Array.isArray(value) ? value.filter(Number.isInteger) as number[] : [];
   } catch {
     return [];
   }
 }
 
+/** 管理开屏引语的切换、收藏、自定义增删及跨组件选择同步的 React Hook。 */
 export function useOpeningQuotes() {
   const { locale } = useI18n();
   const [collectionsByLocale, setCollectionsByLocale] = useState<Partial<Record<string, OpeningQuote[]>>>({});
@@ -33,6 +36,7 @@ export function useOpeningQuotes() {
   const safeIndex = ((index % collection.length) + collection.length) % collection.length;
 
   useEffect(() => {
+    /** 响应全局自定义事件，同步当前语言下其他实例选中的引语索引。 */
     const syncSelection = (event: Event) => {
       const detail = (event as CustomEvent<{ locale?: string; index?: number }>).detail;
       if (detail?.locale !== locale || !Number.isInteger(detail.index)) return;
@@ -55,11 +59,7 @@ export function useOpeningQuotes() {
       const nextValue = current.includes(safeIndex)
         ? current.filter((value) => value !== safeIndex)
         : [...current, safeIndex];
-      try {
-        localStorage.setItem(`${favoritesKey}.${locale}`, JSON.stringify(nextValue));
-      } catch {
-        // Favorites remain available for the current session.
-      }
+      safeSetLocalStorage(`${favoritesKey}.${locale}`, JSON.stringify(nextValue));
       return { ...allFavorites, [locale]: nextValue };
     });
   }, [locale, safeIndex]);
@@ -74,11 +74,18 @@ export function useOpeningQuotes() {
   const removeQuote = useCallback((quoteIndex: number) => {
     if (!removeCustomOpeningQuote(locale, quoteIndex)) return;
     const remaining = getOpeningQuotes(locale);
-    const nextIndex = Math.min(safeIndex, remaining.length - 1);
+    const nextIndex = safeIndex > quoteIndex
+      ? safeIndex - 1
+      : Math.min(safeIndex, remaining.length - 1);
+    const nextFavorites = favorites
+      .filter((index) => index !== quoteIndex)
+      .map((index) => index > quoteIndex ? index - 1 : index);
+    safeSetLocalStorage(`${favoritesKey}.${locale}`, JSON.stringify(nextFavorites));
     selectOpeningQuote(locale, nextIndex);
     setIndices((current) => ({ ...current, [locale]: nextIndex }));
+    setFavoritesByLocale((current) => ({ ...current, [locale]: nextFavorites }));
     setCollectionsByLocale((current) => ({ ...current, [locale]: remaining }));
-  }, [locale, safeIndex]);
+  }, [favorites, locale, safeIndex]);
 
   return {
     quote: collection[safeIndex],

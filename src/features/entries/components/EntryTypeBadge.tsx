@@ -9,6 +9,7 @@ type EntryTypeBadgeProps = {
   onClick?: () => void;
 };
 
+/** 条目类型徽章组件，支持只读展示或作为可点击的筛选按钮 */
 export function EntryTypeBadge({ type, onClick }: EntryTypeBadgeProps) {
   const meta = getEntryTypeMeta(type);
   const { t } = useI18n();
@@ -21,6 +22,7 @@ export function EntryTypeBadge({ type, onClick }: EntryTypeBadgeProps) {
       : "",
   ].join(" ");
 
+  /** 阻止事件冒泡并触发类型徽章点击回调 */
   function handleClick(event: MouseEvent<HTMLButtonElement>) {
     event.stopPropagation();
     onClick?.();

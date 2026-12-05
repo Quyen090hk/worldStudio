@@ -1,4 +1,4 @@
-import { Focus, Trash2, X } from "lucide-react";
+import { Focus, Pencil, Trash2, X } from "lucide-react";
 
 import { useI18n } from "../../../shared/i18n";
 import { formatWorldYear, type ResolvedTimelineItem } from "../timelineModel";
@@ -12,11 +12,13 @@ type RelationshipSummary = {
   inverseLabel: string;
 };
 
+/** 时间线事件详情侧边栏组件，展示时间、重要度、确定性、关联关系及操作入口。 */
 export function TimelineDetails({
   item,
   yearFormat,
   laneName,
   relationships,
+  editItem,
   deleteItem,
   close,
   openEntry,
@@ -26,6 +28,7 @@ export function TimelineDetails({
   yearFormat: WorldYearFormat;
   laneName: string;
   relationships: RelationshipSummary[];
+  editItem?: () => void;
   deleteItem: (id: string) => void;
   close: () => void;
   openEntry: () => void;
@@ -45,7 +48,7 @@ export function TimelineDetails({
       <div className="flex items-start gap-3">
         <span className="mt-1 h-3 w-3 rounded-full" style={{ background: item.color }} />
         <div className="min-w-0 flex-1">
-          <p className="text-[10px] font-semibold uppercase tracking-[.15em] text-[var(--text-faint)]">
+          <p className="text-xs font-semibold uppercase tracking-[.15em] text-[var(--text-faint)]">
             {item.source === "relationship"
               ? t("timeline.graphRelationship")
               : item.lane === "Relationships"
@@ -60,7 +63,7 @@ export function TimelineDetails({
         {formatWorldYear(item.startYear, locale, yearFormat)}
         {item.endYear !== null ? ` — ${formatWorldYear(item.endYear, locale, yearFormat)}` : ""}
       </p>
-      <div className="mt-3 grid grid-cols-2 gap-2 text-[10px]">
+      <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
         <div className="rounded-md bg-[var(--surface-muted)] px-3 py-2">
           <span className="block text-[var(--text-faint)]">{t("timeline.significance")}</span>
           <b className="mt-1 block tracking-[.12em]">{"★".repeat(item.importance)}{"☆".repeat(5 - item.importance)}</b>
@@ -70,20 +73,28 @@ export function TimelineDetails({
           <b className="mt-1 block">{t(`timeline.${item.certainty}`)}</b>
         </div>
       </div>
-      {item.entryType ? <p className="mt-2 text-[10px] text-[var(--text-faint)]">{t("timeline.canonicalSource", { type: t(`type.${item.entryType}`) })}</p> : null}
+      {item.entryType ? <p className="mt-2 text-xs text-[var(--text-faint)]">{t("timeline.canonicalSource", { type: t(`type.${item.entryType}`) })}</p> : null}
       <p className="mt-3 text-xs leading-5 text-[var(--text-muted)]">{item.summary || t("timeline.noNote")}</p>
-      {item.tags.length ? <div className="mt-3 flex flex-wrap gap-1">{item.tags.map((tag) => <span key={tag} className="rounded-full bg-[var(--surface-muted)] px-2 py-1 text-[10px]">#{tag}</span>)}</div> : null}
+      {item.tags.length ? <div className="mt-3 flex flex-wrap gap-1">{item.tags.map((tag) => <span key={tag} className="rounded-full bg-[var(--surface-muted)] px-2 py-1 text-xs">#{tag}</span>)}</div> : null}
       <div className="mt-5 grid grid-cols-2 gap-2">
         {item.entryId ? <button type="button" onClick={openEntry} className="ws-button-primary h-9 rounded-md text-xs">{t("timeline.openEntry")}</button> : null}
         <button type="button" onClick={openGraph} className="ws-button-secondary flex h-9 items-center justify-center gap-2 rounded-md text-xs"><Focus size={13} />{t("timeline.localGraph")}</button>
       </div>
-      <p className="mt-6 text-[10px] font-semibold uppercase tracking-[.15em] text-[var(--text-faint)]">{t("timeline.connectedKnowledge", { count: related.length })}</p>
+      <p className="mt-6 text-xs font-semibold uppercase tracking-[.15em] text-[var(--text-faint)]">{t("timeline.connectedKnowledge", { count: related.length })}</p>
       <div className="mt-2 space-y-1">
         {related.slice(0, 8).map((relationship) => <div key={relationship.id} className="rounded-md bg-[var(--surface-muted)] px-3 py-2 text-xs">{relationship.sourceEntryId === item.focusEntryId ? relationship.type : relationship.inverseLabel}</div>)}
       </div>
       {item.source === "entry" ? (
-        <button type="button" onClick={() => { deleteItem(item.id); close(); }} className="mt-6 flex h-9 w-full items-center justify-center gap-2 rounded-md bg-red-500/10 text-xs text-red-500"><Trash2 size={13} />{t("timeline.removeFromChronicle")}</button>
-      ) : <p className="mt-6 text-[10px] leading-4 text-[var(--text-faint)]">{t("timeline.generatedRelationshipHelp")}</p>}
+        <div className="mt-6 flex gap-2">
+          {editItem ? (
+            <button type="button" onClick={editItem} className="ws-button-secondary flex h-9 flex-1 items-center justify-center gap-2 rounded-md text-xs font-semibold">
+              <Pencil size={13} />
+              {t("common.edit")}
+            </button>
+          ) : null}
+          <button type="button" onClick={() => { deleteItem(item.id); close(); }} className="flex h-9 flex-1 items-center justify-center gap-2 rounded-md bg-red-500/10 text-xs font-semibold text-red-500"><Trash2 size={13} />{t("timeline.removeFromChronicle")}</button>
+        </div>
+      ) : <p className="mt-6 text-xs leading-4 text-[var(--text-faint)]">{t("timeline.generatedRelationshipHelp")}</p>}
     </aside>
   );
 }

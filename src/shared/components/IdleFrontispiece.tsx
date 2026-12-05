@@ -10,6 +10,7 @@ const IDLE_DELAY_MS = 5 * 60 * 1_000;
 const QUOTE_INTERVAL_MS = 9_000;
 const TRANSFER_DURATION_MS = 1_050;
 
+/** 为扉页引言元素创建用于跨路由位移动画的固定定位克隆节点。 */
 function createQuoteTransferClone(source: HTMLElement) {
   const rect = source.getBoundingClientRect();
   const computed = window.getComputedStyle(source);
@@ -50,6 +51,7 @@ function createQuoteTransferClone(source: HTMLElement) {
   };
 }
 
+/** 在路由切换后轮询动画帧以等待手稿页引言目标节点挂载完成。 */
 async function waitForManuscriptQuoteTarget() {
   for (let frame = 0; frame < 20; frame += 1) {
     const target = document.querySelector<HTMLElement>("[data-manuscript-quote-target]");
@@ -59,6 +61,7 @@ async function waitForManuscriptQuoteTarget() {
   return null;
 }
 
+/** 用户长时间无操作后展示的空闲扉页引言遮罩组件，退出时将当前引言平滑过渡至手稿页。 */
 export function IdleFrontispiece() {
   const { locale } = useI18n();
   const navigate = useNavigate();
@@ -72,6 +75,7 @@ export function IdleFrontispiece() {
 
   const arm = useCallback(() => {
     if (idleTimer.current !== null) window.clearTimeout(idleTimer.current);
+    /** 若当前无其他模态弹窗打开则展示扉页，否则延后重试。 */
     const revealWhenAvailable = () => {
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
         idleTimer.current = window.setTimeout(revealWhenAvailable, IDLE_DELAY_MS);
@@ -155,6 +159,7 @@ export function IdleFrontispiece() {
   }, [arm, index, locale, navigate, visible]);
 
   useEffect(() => {
+    /** 监听用户交互事件以重置空闲计时器。 */
     const activity = () => { if (!visible) arm(); };
     const events: Array<keyof WindowEventMap> = ["pointerdown", "keydown", "wheel", "touchstart"];
     for (const event of events) window.addEventListener(event, activity, { passive: true });
@@ -169,6 +174,7 @@ export function IdleFrontispiece() {
   useEffect(() => {
     if (!visible) return;
     const timer = window.setInterval(() => setIndex((current) => (current + 1) % quotes.length), QUOTE_INTERVAL_MS);
+    /** 忽略单纯修饰键后触发扉页退出并过渡至手稿页。 */
     const onKeyDown = (event: KeyboardEvent) => {
       if (["Control", "Meta", "Alt", "Shift"].includes(event.key)) return;
       dismiss();

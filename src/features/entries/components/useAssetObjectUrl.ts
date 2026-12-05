@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { loadAssetFile } from "../../assets/assetStorage";
 
+/** 根据资产 ID 异步加载本地文件并管理对应的 Object URL 生命周期 */
 export function useAssetObjectUrl(assetId: string) {
   const [result, setResult] = useState({ assetId, url: null as string | null, loaded: false });
 

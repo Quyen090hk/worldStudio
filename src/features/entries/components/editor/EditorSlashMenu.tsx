@@ -10,12 +10,14 @@ type SlashMatch = { from: number; to: number; query: string; top: number; left: 
 type SlashItem = { id: string; label: string; description: string; icon: LucideIcon; run: (editor: Editor) => void };
 type SlashCategory = "world" | "structure" | "basic";
 
+/** 根据斜杠命令项 ID 划分其所属分组类别（世界观、结构或基础） */
 function categoryOf(item: SlashItem): SlashCategory {
   if (item.id.startsWith("world")) return "world";
   if (["heading1", "heading2", "heading3", "bulletList", "orderedList", "taskList", "table", "horizontalRule"].includes(item.id)) return "structure";
   return "basic";
 }
 
+/** 编辑器内 `/` 斜杠快捷命令弹出菜单组件 */
 export function EditorSlashMenu({ editor }: { editor: Editor }) {
   const { t } = useI18n();
   const [match, setMatch] = useState<SlashMatch | null>(null);
@@ -113,6 +115,7 @@ export function EditorSlashMenu({ editor }: { editor: Editor }) {
 
   useEffect(() => {
     if (!match) return;
+    /** 处理斜杠命令菜单的上下方向键选择、回车执行及 Escape 关闭 */
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "ArrowDown") { event.preventDefault(); setSelectedIndex((index) => filteredItems.length ? (index + 1) % filteredItems.length : 0); }
       else if (event.key === "ArrowUp") { event.preventDefault(); setSelectedIndex((index) => filteredItems.length ? (index - 1 + filteredItems.length) % filteredItems.length : 0); }

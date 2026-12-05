@@ -2,7 +2,10 @@
 <html lang="en-US">
   <head>
     <meta charset="UTF-8" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#1f314d" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>World Studio</title>
     <script>
@@ -16,70 +19,38 @@
         document.documentElement.lang = locale === "zh-CN" ? "zh-CN" : "en-US";
         document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
         document.documentElement.style.colorScheme = theme === "dark" ? "dark" : "light";
-        // The frontispiece is now an idle experience inside the application,
-        // rather than a gate shown on every launch.
-        document.documentElement.dataset.skipOpening = "true";
       })();
     </script>
     <style>
-      #opening-screen{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;overflow:hidden;background:#f3ead8;color:#1d1914;transition:opacity .46s cubic-bezier(.22,1,.36,1),transform .46s cubic-bezier(.22,1,.36,1)}
-      [data-theme="dark"] #opening-screen{background:#181511;color:#eee5d7}
-      #opening-screen::before{content:"";position:absolute;inset:0;background-image:radial-gradient(circle at 50% 42%,rgba(151,112,63,.09),transparent 44%),radial-gradient(rgba(75,55,34,.09) .65px,transparent .65px);background-size:auto,7px 7px;pointer-events:none}
-      .opening-inner{position:relative;width:min(38rem,calc(100vw - 3rem));text-align:center;animation:opening-arrive .72s cubic-bezier(.22,1,.36,1) both}
-      .opening-mark{display:grid;width:2.75rem;height:2.75rem;margin:0 auto 2rem;place-items:center;border:1px solid rgba(107,78,43,.28);border-radius:1rem;font:500 1.1rem Georgia,"Songti SC",serif;color:#8c6539}
-      .opening-quote-block{view-transition-name:daily-quote}
-      .opening-quote{margin:0;font:500 clamp(1.55rem,3vw,2.5rem)/1.55 Georgia,"Songti SC","STSong",serif;letter-spacing:.015em;text-wrap:balance}
-      .opening-source{margin-top:1.2rem;font:600 .68rem/1.4 system-ui,sans-serif;letter-spacing:.2em;text-transform:uppercase;opacity:.48}
-      .opening-status{margin-top:3.5rem;font:500 .7rem/1.4 system-ui,sans-serif;letter-spacing:.12em;opacity:.42}
-      .opening-status::after{content:"";display:inline-block;width:1.4rem;height:1px;margin-left:.65rem;vertical-align:middle;background:currentColor;transform-origin:left;animation:opening-progress 1.25s ease-in-out infinite}
-      #opening-screen[data-ready="true"]{cursor:pointer}
-      #opening-screen[data-ready="true"] .opening-status{opacity:.62}
-      #opening-screen[data-ready="true"] .opening-status::after{width:.35rem;height:.35rem;border-radius:999px;animation:opening-ready 1.8s ease-in-out infinite}
-      .opening-zh,.opening-en{display:none}.opening-error{display:none;margin-top:1rem}.opening-retry{border:1px solid currentColor;border-radius:999px;background:transparent;color:inherit;padding:.65rem 1rem;cursor:pointer}
-      :lang(zh-CN) .opening-zh,:lang(en-US) .opening-en{display:block}
-      #opening-screen[data-error="true"] .opening-status{display:none}#opening-screen[data-error="true"] .opening-error{display:block}
-      #opening-screen.is-leaving{opacity:0;transform:scale(1.012);pointer-events:none}
-      [data-skip-opening="true"] #opening-screen{display:none}
-      #root.app-entering{animation:app-arrive .55s cubic-bezier(.22,1,.36,1) both}
-      @keyframes opening-arrive{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
-      @keyframes opening-progress{0%,100%{transform:scaleX(.2);opacity:.35}50%{transform:scaleX(1);opacity:.8}}
-      @keyframes opening-ready{0%,100%{transform:scale(1);opacity:.25}50%{transform:scale(1.35);opacity:.75}}
-      @keyframes app-arrive{from{opacity:0}to{opacity:1}}
-      ::view-transition-group(daily-quote){z-index:10000;animation-duration:1.05s;animation-timing-function:cubic-bezier(.22,1,.36,1)}
-      ::view-transition-old(daily-quote){animation:opening-quote-out .72s cubic-bezier(.4,0,.2,1) both}
-      ::view-transition-new(daily-quote){animation:opening-quote-in 1.05s cubic-bezier(.22,1,.36,1) both}
-      ::view-transition-old(root){animation:opening-root-out .56s ease both}
-      ::view-transition-new(root){animation:opening-root-in .68s ease both}
-      @keyframes opening-quote-out{0%,42%{opacity:1;filter:blur(0)}100%{opacity:.28;filter:blur(1px)}}
-      @keyframes opening-quote-in{0%,24%{opacity:.12;filter:blur(2px)}68%,100%{opacity:1;filter:blur(0)}}
-      @keyframes opening-root-out{to{opacity:0}}
-      @keyframes opening-root-in{from{opacity:0}to{opacity:1}}
-      @media(prefers-reduced-motion:reduce){.opening-inner,.opening-status::after,#root.app-entering{animation:none}#opening-screen{transition:opacity .18s linear}::view-transition-group(daily-quote),::view-transition-old(daily-quote),::view-transition-new(daily-quote),::view-transition-old(root),::view-transition-new(root){animation-duration:.01ms}}
+      html{background:#f6f4ef}html[data-theme="dark"]{background:#12151c}
+      #workspace-boot{--boot-paper:#fff;--boot-line:#e6e1d6;position:fixed;inset:0;z-index:9999;overflow-y:auto;background:#f6f4ef;color:#525a68;font:500 13px/1.6 system-ui,"Segoe UI",sans-serif;transition:opacity .22s ease;animation:boot-reveal .2s .14s both;pointer-events:none}#workspace-boot *{box-sizing:border-box}
+      [data-theme="dark"] #workspace-boot{--boot-paper:#1b202b;--boot-line:#283040;background:#12151c;color:#a8b0be}
+      .boot-header{height:106px;border-bottom:1px solid var(--boot-line);padding:24px 32px;background:var(--boot-paper)}
+      .boot-brand{font-size:14px;color:inherit}.boot-nav{display:flex;gap:32px;margin-top:20px}.boot-nav i{width:52px;height:8px;background:var(--boot-line);border-radius:4px}
+      .boot-body{max-width:1440px;margin:36px auto;padding:0 32px}.boot-title{width:160px;height:24px;margin-bottom:24px;border-radius:6px;background:var(--boot-line)}
+      .boot-paper{position:relative;overflow:hidden;min-height:420px;border:1px solid var(--boot-line);border-radius:16px;background:var(--boot-paper);padding:36px}.boot-paper i{display:block;height:12px;max-width:640px;margin-bottom:24px;border-radius:5px;background:var(--boot-line)}.boot-paper i:nth-child(2){max-width:500px}.boot-paper i:nth-child(3){max-width:580px}
+      .boot-paper::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(148,169,198,.08),transparent);transform:translateX(-100%);animation:boot-sweep 1.7s .2s linear infinite}
+      .boot-status{margin-top:24px}.boot-zh,.boot-en{display:none}:lang(zh-CN) .boot-zh,:lang(en-US) .boot-en{display:inline}
+      .boot-error{display:none}.boot-error button{margin-top:12px;border:1px solid currentColor;border-radius:8px;padding:8px 16px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+      #workspace-boot[data-error="true"]{animation:none;pointer-events:auto}#workspace-boot[data-error="true"] .boot-status{display:none}#workspace-boot[data-error="true"] .boot-error{display:block}#workspace-boot[data-error="true"] .boot-paper::after{animation:none;display:none}
+      #workspace-boot[data-error="true"] .boot-paper,#workspace-boot[data-error="true"] .boot-title{display:none}#workspace-boot[data-error="true"] .boot-body{max-width:36rem;margin:12vh auto}
+      #workspace-boot.is-leaving{opacity:0;animation:none}#root.app-entering{animation:app-arrive .28s ease both}
+      @keyframes boot-reveal{from{opacity:0}to{opacity:1}}@keyframes boot-sweep{to{transform:translateX(100%)}}@keyframes app-arrive{from{opacity:0}to{opacity:1}}
+      @media(max-width:1023px){.boot-header{height:65px;padding:20px 16px}.boot-nav{display:none}.boot-body{padding:0 16px;margin-top:24px}.boot-paper{padding:24px;min-height:360px}}
+      @media(prefers-reduced-motion:reduce){#workspace-boot,#root.app-entering,.boot-paper::after{animation:none}.boot-paper::after{display:none}#workspace-boot{transition:none}}
     </style>
   </head>
   <body>
-    <div id="opening-screen" role="status" aria-live="polite">
-      <div class="opening-inner">
-        <div class="opening-mark" aria-hidden="true">✦</div>
-        <div class="opening-zh">
-          <div class="opening-quote-block">
-            <blockquote class="opening-quote" data-opening-quote>天地有大美而不言。</blockquote>
-            <p class="opening-source" data-opening-source>《庄子·知北游》</p>
-          </div>
-          <p class="opening-status" data-opening-status data-loading-text="正在展开世界" data-ready-text="按任意键进入">正在展开世界</p>
-          <div class="opening-error"><p>世界暂时未能展开</p><button class="opening-retry" type="button" onclick="location.reload()">重新尝试</button></div>
-        </div>
-        <div class="opening-en">
-          <div class="opening-quote-block">
-            <blockquote class="opening-quote" data-opening-quote>The world was all before them.</blockquote>
-            <p class="opening-source" data-opening-source>John Milton · Paradise Lost</p>
-          </div>
-          <p class="opening-status" data-opening-status data-loading-text="Opening your world" data-ready-text="Press any key to enter">Opening your world</p>
-          <div class="opening-error"><p>Your world could not be opened.</p><button class="opening-retry" type="button" onclick="location.reload()">Try again</button></div>
-        </div>
+    <div id="workspace-boot" role="status" aria-live="polite" aria-busy="true">
+      <div class="boot-header" aria-hidden="true"><span class="boot-brand">World Studio</span><div class="boot-nav"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+      <div class="boot-body">
+        <div class="boot-title" aria-hidden="true"></div>
+        <div class="boot-paper" aria-hidden="true"><i></i><i></i><i></i></div>
+        <p class="boot-status"><span class="boot-zh">正在打开工作区…</span><span class="boot-en">Opening your workspace…</span></p>
+        <div class="boot-error" role="alert"><p><span class="boot-zh">工作区暂时未能打开，请重试。</span><span class="boot-en">Your workspace could not be opened. Please try again.</span></p><button type="button" onclick="location.reload()"><span class="boot-zh">重新尝试</span><span class="boot-en">Try again</span></button></div>
       </div>
     </div>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/src/main.tsx" onerror="const boot=document.getElementById('workspace-boot');boot.setAttribute('data-error','true');boot.setAttribute('aria-busy','false')"></script>
   </body>
 </html>

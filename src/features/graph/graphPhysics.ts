@@ -15,12 +15,12 @@ export type DragPhysicsController = {
   destroy: () => void;
 };
 
+/** 创建零向量 `{ x: 0, y: 0 }`。 */
 const ZERO = (): Vector => ({ x: 0, y: 0 });
 
 /**
- * Keeps the graph physically responsive after the initial layout has settled.
- * Cytoscape's fCoSE layout is finite; this small simulation supplies the live
- * spring behavior users expect while dragging and the inertial settle after it.
+ * 在初始布局收敛后为图谱附加实时拖拽与惯性物理模拟。
+ * 由于 Cytoscape 的 fCoSE 布局是有限步的，此模拟用于提供拖拽时的实时弹簧联动与释放后的惯性停稳。
  */
 export function attachDragPhysics(
   graph: Core,
@@ -28,6 +28,7 @@ export function attachDragPhysics(
 ): DragPhysicsController {
   const velocities = new Map<string, Vector>();
   const grabbed = new Set<string>();
+  /** 获取当前图谱中的所有节点实例数组。 */
   const nodes = () => graph.nodes().toArray() as NodeSingular[];
   let frame = 0;
   let quietFrames = 0;
@@ -41,6 +42,7 @@ export function attachDragPhysics(
     return center;
   }, ZERO());
 
+  /** 获取或初始化指定节点 ID 的速度向量。 */
   function velocityFor(id: string) {
     const current = velocities.get(id);
     if (current) return current;
@@ -49,11 +51,13 @@ export function attachDragPhysics(
     return created;
   }
 
+  /** 唤醒物理模拟循环并重置静止帧计数。 */
   function wake() {
     quietFrames = 0;
     if (!frame) frame = window.requestAnimationFrame(tick);
   }
 
+  /** 执行单帧弹簧、排斥与向心物理积分并更新节点坐标。 */
   function tick() {
     frame = 0;
     if (graph.destroyed()) return;
@@ -192,13 +196,16 @@ export function attachDragPhysics(
     if (quietFrames < 10) frame = window.requestAnimationFrame(tick);
   }
 
+  /** 节点开始被抓取时将其加入抓取集合并唤醒模拟。 */
   function onGrab(event: EventObject) {
     grabbed.add(event.target.id());
     wake();
   }
+  /** 节点拖拽过程中持续保持物理模拟处于激活状态。 */
   function onDrag() {
     wake();
   }
+  /** 节点释放时将其移出抓取集合并唤醒惯性收敛模拟。 */
   function onFree(event: EventObject) {
     grabbed.delete(event.target.id());
     wake();

@@ -22,6 +22,7 @@ const fallbackDialog: SoftDialogApi = {
 
 export const SoftDialogContext = createContext<SoftDialogApi>(fallbackDialog);
 
+/** 获取软确认与输入弹窗上下文 API 的 Hook。 */
 export function useSoftDialog() {
   const value = useContext(SoftDialogContext);
   return value;

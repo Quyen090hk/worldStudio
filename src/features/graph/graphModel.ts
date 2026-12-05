@@ -42,7 +42,7 @@ export type GraphProjection = {
   elements: ElementDefinition[];
 };
 
-/** Returns all notes reachable within `depth` undirected link hops. */
+/** 收集从焦点节点出发在指定无向跳数 `depth` 内可达的所有词条 ID。 */
 export function collectLocalIds(
   focusId: string,
   depth: number,
@@ -67,8 +67,8 @@ export function collectLocalIds(
 }
 
 /**
- * A deliberately small, predictable subset of Obsidian-style graph search.
- * Supports plain text, quoted phrases, negation, OR, and file/type/tag fields.
+ * 轻量且可预测的图谱查询匹配器。
+ * 支持纯文本、引号短语、取反（`-`）、`OR` 逻辑以及 `file:` / `type:` / `tag:` 字段过滤。
  */
 export function matchesGraphQuery(entry: Entry, query: string) {
   const normalized = query.trim();
@@ -110,6 +110,7 @@ export function matchesGraphQuery(entry: Entry, query: string) {
   });
 }
 
+/** 根据关系的状态与类型返回对应的连线渲染颜色。 */
 function relationshipColor(relationship: EntryRelationship) {
   if (relationship.status === "secret") return "#9f7ab6";
   if (relationship.status === "rumored") return "#777780";
@@ -118,6 +119,7 @@ function relationshipColor(relationship: EntryRelationship) {
   return "#787880";
 }
 
+/** 按过滤条件、局部邻域、孤立节点与分组配置将词条和关系投影为 Cytoscape 图谱元素。 */
 export function projectGraph(
   entries: Entry[],
   relationships: EntryRelationship[],

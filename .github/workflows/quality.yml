@@ -22,6 +22,10 @@ jobs:
         run: npm ci
       - name: Lint
         run: npm run lint
+      - name: Check open-source licenses
+        run: npm run check:licenses
+      - name: Security vulnerability audit
+        run: npm run audit:security
       - name: Test
         run: npm test
       - name: Build

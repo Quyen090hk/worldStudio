@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { useI18n } from "../i18n";
 import { useUndoStore } from "../undo/useUndoStore";
 
+/** 删除条目后底部展示的定时撤销提示条组件。 */
 export function UndoToast() {
   const { t } = useI18n();
   const offer = useUndoStore((state) => state.offer);

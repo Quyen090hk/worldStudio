@@ -19,6 +19,7 @@ type ReferenceMatch = {
   left: number;
 };
 
+/** 编辑器内 `[[` 条目引用自动补全弹窗菜单组件 */
 export function EntryReferenceMenu({
   editor,
   entries,
@@ -116,6 +117,7 @@ export function EntryReferenceMenu({
 
   useEffect(() => {
     if (!match) return;
+    /** 处理条目引用菜单的上下导航、回车选中及 Escape 关闭按键 */
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "ArrowDown") {
         event.preventDefault();

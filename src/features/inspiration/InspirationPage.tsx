@@ -4,7 +4,9 @@ import { useState, type FormEvent } from "react";
 import { MotionPage } from "../../shared/components/MotionPage";
 import { useI18n } from "../../shared/i18n";
 import { useOpeningQuotes } from "../../shared/opening/useOpeningQuotes";
+import { ReactionButton } from "../../shared/components/ReactionButton";
 
+/** 灵感摘录页面组件，展示开篇引语轮播、收藏列表及自定义引语添加管理。 */
 export function InspirationPage() {
   const { t } = useI18n();
   const { quote, index, total, previous, next, favorite, toggleFavorite, collection, choose, favorites, addQuote, removeQuote, isCustom } = useOpeningQuotes();
@@ -13,6 +15,7 @@ export function InspirationPage() {
   const [translation, setTranslation] = useState("");
   const [source, setSource] = useState("");
 
+  /** 校验并提交用户自定义的灵感引语，随后重置表单并收起输入面板。 */
   function submitQuote(event: FormEvent) {
     event.preventDefault();
     if (!text.trim() || !source.trim()) return;
@@ -24,6 +27,7 @@ export function InspirationPage() {
   }
   return (
     <MotionPage className="mx-auto max-w-5xl py-3 sm:py-6">
+      <h1 className="sr-only">{t("nav.inspiration")}</h1>
       <section className="relative border-y border-[var(--border)] px-6 py-12 text-center sm:py-16">
         <div className="relative mx-auto h-[20rem] max-w-3xl overflow-hidden sm:h-[22rem]">
           <AnimatePresence mode="wait" initial={false}>
@@ -34,10 +38,10 @@ export function InspirationPage() {
             </motion.div>
           </AnimatePresence>
         </div>
-        <div className="mt-10 flex items-center justify-center gap-3">
+        <div className="mt-10 flex items-center justify-center gap-2 sm:gap-3">
           <button type="button" onClick={previous} className="ws-button-secondary flex h-11 w-11 items-center justify-center rounded-full" aria-label={t("inspiration.previous")}><ChevronLeft size={18} /></button>
-          <button type="button" onClick={toggleFavorite} className={`flex h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition ${favorite ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]" : "border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)]"}`}><Heart size={16} fill={favorite ? "currentColor" : "none"} />{t("inspiration.favorite")}</button>
-          <button type="button" onClick={next} className="ws-button-primary flex h-11 items-center gap-2 rounded-full px-5 text-sm font-semibold">{t("inspiration.another")}<ChevronRight size={17} /></button>
+          <ReactionButton key={`favorite-${index}`} active={favorite} onClick={toggleFavorite} label={t("inspiration.favorite")} size={16} className="h-11 whitespace-nowrap border border-[var(--border)] px-3 text-sm font-semibold text-[var(--text-muted)] sm:px-4">{t("inspiration.favorite")}</ReactionButton>
+          <button type="button" onClick={next} className="ws-button-primary flex h-11 items-center gap-2 whitespace-nowrap rounded-full px-3 text-sm font-semibold sm:px-5">{t("inspiration.another")}<ChevronRight size={17} /></button>
         </div>
         <p className="mt-5 text-xs text-[var(--text-faint)]">{index + 1} / {total} · {t("inspiration.openingHint")}</p>
       </section>

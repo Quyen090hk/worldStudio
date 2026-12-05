@@ -10,6 +10,7 @@ export const ASSET_KINDS: AssetKind[] = [
   "other",
 ];
 
+/** 根据 MIME 类型归类资源种类。 */
 export function getAssetKind(mediaType: string): AssetKind {
   if (mediaType.startsWith("image/")) return "image";
   if (mediaType.startsWith("audio/")) return "audio";
@@ -26,12 +27,14 @@ export function getAssetKind(mediaType: string): AssetKind {
   return "other";
 }
 
+/** 将字节数格式化为易读的文件大小字符串（B/KB/MB）。 */
 export function formatAssetSize(size: number) {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** 按搜索词与资源种类筛选并排序资源列表。 */
 export function filterAssets(
   assets: AssetRecord[],
   query: string,

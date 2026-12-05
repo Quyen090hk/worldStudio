@@ -33,6 +33,7 @@ type TimelineStore = {
   setViewport: (viewport: TimelineViewport) => void;
 };
 
+/** 生成唯一的时间线条目 ID。 */
 function createId() {
   return typeof crypto !== "undefined" && crypto.randomUUID
     ? `timeline-${crypto.randomUUID()}`

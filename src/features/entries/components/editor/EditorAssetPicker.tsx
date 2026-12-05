@@ -4,6 +4,7 @@ import { Image as ImageIcon, X } from "lucide-react";
 import type { AssetRecord } from "../../../assets/types";
 import { useI18n } from "../../../../shared/i18n";
 
+/** 编辑器内图片资产选择器浮层组件，用于选择并插入资产图片节点 */
 export function EditorAssetPicker({
   editor,
   assets,

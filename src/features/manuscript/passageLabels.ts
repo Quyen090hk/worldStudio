@@ -1,0 +1,26 @@
+export const passageLabels = {
+  "zh-CN": {
+    popup: "修改选中文字", close: "关闭写作助手", assist: "AI 辅助", excerpt: "选中原文", replacement: "修改预览", textScope: "仅替换划选的文字，其余正文保持原样。",
+    revise: "按要求修改", direction: "修改要求", placeholder: "例如：保留情节，减少解释，用动作表现紧张感。",
+    pending: "已有待处理的提案，请先采纳或清除，再修改新选区。",
+    scope: "本次仅修改 {count} 个选中文段，其他内容保留原样。", candidate: "修改后的文段 {number}",
+    retry: "重试局部修改", invalid: "无法将修改结果合并到选区，请调整要求后重试。",
+    changed: "正文已经改变，请重新划选要修改的文字。",
+    chapterTitle: "创作助手（全文）", chapterOpen: "打开创作助手（全文）", chapterScope: "作用范围：当前章节或场景的完整正文。",
+    localTitle: "划词修改", localResult: "选中文字的修改提案", localResume: "继续划词修改",
+    localApply: "替换选中文字", localRevise: "根据意见修改选区", localUndo: "撤销本次划词修改",
+    localAccepted: "已替换选中文字，其余正文保持原样。", localNote: "确认选区预览后替换。审稿结合全文检查一致性，修订仍只作用于选区。",
+  },
+  "en-US": {
+    popup: "Revise selected text", close: "Close writing assistant", assist: "AI assistance", excerpt: "Selected original text", replacement: "Revision preview", textScope: "Only the selected text will be replaced. Other content stays intact.",
+    revise: "Revise as requested", direction: "Revision requirements", placeholder: "For example: keep the plot, reduce explanation, and show tension through action.",
+    pending: "Accept or discard the pending proposal before revising a new selection.",
+    scope: "Only the {count} selected passages will change. Other content stays intact.", candidate: "Revised passage {number}",
+    retry: "Retry selected text revision", invalid: "The replacement could not fit the selection. Adjust your requirements and retry.",
+    changed: "The text changed. Select the text to revise again.",
+    chapterTitle: "Writing assistant (full section)", chapterOpen: "Open writing assistant (full section)", chapterScope: "Scope: the complete text of the current chapter or scene.",
+    localTitle: "Selected text revision", localResult: "Selected text proposal", localResume: "Resume selected text revision",
+    localApply: "Replace selected text", localRevise: "Revise selection from findings", localUndo: "Undo selected text revision",
+    localAccepted: "Selected text replaced. Other content stays intact.", localNote: "Confirm the selection preview before replacing it. Reviews check full-text consistency; revisions affect only the selection.",
+  },
+};

@@ -36,6 +36,7 @@ const ALLOWED_TAGS = new Set([
   "td",
 ]);
 
+/** 校验链接协议仅允许 http、https 与 mailto 等安全协议 */
 function safeHref(value: string | null) {
   if (!value) return undefined;
   try {
@@ -48,6 +49,7 @@ function safeHref(value: string | null) {
   }
 }
 
+/** 从内部条目链接地址中提取并解码条目 ID */
 function getEntryIdFromHref(href: string) {
   const encodedId = href.slice("/entries/".length).split(/[?#]/u, 1)[0];
   if (!encodedId) return "";
@@ -58,6 +60,7 @@ function getEntryIdFromHref(href: string) {
   }
 }
 
+/** 渲染带悬浮摘要提示卡的内部条目引用链接 */
 function InternalEntryLink({
   entry,
   href,
@@ -114,6 +117,7 @@ function InternalEntryLink({
   );
 }
 
+/** 渲染只读模式下的资产图片块，支持加载占位与图片缺失状态展示 */
 function ReadAssetImage({ assetId, title, alt }: { assetId: string; title: string; alt: string }) {
   const { t } = useI18n();
   const { url, loaded } = useAssetObjectUrl(assetId);
@@ -132,6 +136,7 @@ function ReadAssetImage({ assetId, title, alt }: { assetId: string; title: strin
   );
 }
 
+/** 递归将安全过滤后的 HTML DOM 节点转换为只读 React 节点树 */
 function renderNode(
   node: Node,
   key: string,
@@ -193,6 +198,7 @@ function renderNode(
   return createElement(tag, props, children);
 }
 
+/** 解析条目 HTML 或纯文本内容为只读 React 渲染树 */
 function parseContent(
   value: string,
   navigate: (target: string) => void,
@@ -212,7 +218,8 @@ function parseContent(
   );
 }
 
-export function RichTextReadView({ value }: { value: unknown }) {
+/** 条目正文只读视图组件，负责安全渲染富文本及内部条目悬浮引用 */
+export function RichTextReadView({ value, compact = false }: { value: unknown; compact?: boolean }) {
   const navigate = useNavigate();
   const entries = useEntryStore((state) => state.entries);
   const entriesById = useMemo(
@@ -224,5 +231,5 @@ export function RichTextReadView({ value }: { value: unknown }) {
     () => parseContent(normalizedValue, navigate, entriesById),
     [entriesById, navigate, normalizedValue],
   );
-  return <div className="rich-text-content">{content}</div>;
+  return <div className="rich-text-content" style={compact ? { minHeight: 0 } : undefined}>{content}</div>;
 }

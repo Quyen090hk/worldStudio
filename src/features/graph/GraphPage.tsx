@@ -14,6 +14,7 @@ import cytoscape, {
 import fcose from "cytoscape-fcose";
 import {
   ChevronDown,
+  Download,
   Eye,
   EyeOff,
   Focus,
@@ -22,15 +23,18 @@ import {
   Network,
   Plus,
   RefreshCw,
+  Route,
   Search,
   Settings2,
   Trash2,
   X,
 } from "lucide-react";
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { MotionPage } from "../../shared/components/MotionPage";
 import { SelectMenu } from "../../shared/components/SelectMenu";
 import { useI18n } from "../../shared/i18n";
+import { popoverMotion, sheetPanel, swissSpring } from "../../shared/motion/presets";
 import { useTheme, type ResolvedTheme } from "../../shared/theme/ThemeContext";
 import { useEntryStore } from "../entries/stores/useEntryStore";
 import type { Entry } from "../entries/types";
@@ -62,11 +66,12 @@ import { removeRelationshipWithUndo } from "../../shared/undo/workspaceUndoActio
 
 cytoscape.use(fcose);
 
+/** 根据当前主题生成 Cytoscape 图谱节点与连线的样式表配置。 */
 function createGraphStyles(theme: ResolvedTheme): StylesheetJson {
   const dark = theme === "dark";
-  const labelColor = dark ? "#ded9ce" : "#30291e";
-  const outlineColor = dark ? "#080809" : "#f3ead9";
-  const selectedColor = dark ? "#f4e9cc" : "#251b0d";
+  const labelColor = dark ? "#eae6dc" : "#1c212b";
+  const outlineColor = dark ? "#12151c" : "#f6f4ef";
+  const selectedColor = dark ? "#8fb3e8" : "#3b5b8c";
   return [
     {
       selector: "node",
@@ -173,6 +178,7 @@ function createGraphStyles(theme: ResolvedTheme): StylesheetJson {
   ];
 }
 
+/** 调整画布视口以完整适配所有节点，并限制最大初始缩放倍率。 */
 function fitGraph(graph: Core) {
   graph.resize();
   graph.fit(undefined, 110);
@@ -182,6 +188,7 @@ function fitGraph(graph: Core) {
   }
 }
 
+/** 根据当前缩放级别使用平滑阶梯函数动态更新节点标签透明度。 */
 function updateLabelVisibility(graph: Core) {
   // Use rendered scale rather than a manual display control. Smoothstep avoids
   // labels popping abruptly as the user crosses the visibility threshold.
@@ -195,13 +202,18 @@ function updateLabelVisibility(graph: Core) {
   graph.nodes().data("labelOpacity", opacity);
 }
 
+/** 词条关系图谱主页面组件，集成 Cytoscape 渲染、实时力导向模拟、路径查找与关系编辑面板。 */
 export function GraphPage() {
   const { resolvedTheme } = useTheme();
   const { t } = useI18n();
   const entries = useEntryStore((state) => state.entries);
+  const openCreateEntry = useEntryStore((state) => state.openCreateEntry);
   const relationships = useRelationshipStore((state) => state.relationships);
   const createRelationship = useRelationshipStore(
     (state) => state.createRelationship,
+  );
+  const updateRelationship = useRelationshipStore(
+    (state) => state.updateRelationship,
   );
   const containerRef = useRef<HTMLDivElement>(null);
   const graphRef = useRef<Core | null>(null);
@@ -235,6 +247,21 @@ export function GraphPage() {
     useState<RelationshipType>("Allied with");
   const [direction, setDirection] = useState<RelationshipDirection>("mutual");
   const [status, setStatus] = useState<RelationshipStatus>("current");
+  const reduceMotion = useReducedMotion();
+  const [layoutMode, setLayoutMode] = useState<"force" | "concentric" | "circle" | "grid">("force");
+  const [quickLinkOpen, setQuickLinkOpen] = useState(false);
+  const [quickFromId, setQuickFromId] = useState("");
+  const [quickToId, setQuickToId] = useState("");
+  const [quickType, setQuickType] = useState<RelationshipType>("Allied with");
+  const [pathOpen, setPathOpen] = useState(false);
+  const [pathFromId, setPathFromId] = useState("");
+  const [pathToId, setPathToId] = useState("");
+  const [pathStatus, setPathStatus] = useState<string | null>(null);
+  const validEntryIds = useMemo(() => new Set(entries.map((entry) => entry.id)), [entries]);
+  const safeQuickFromId = validEntryIds.has(quickFromId) ? quickFromId : "";
+  const safeQuickToId = validEntryIds.has(quickToId) && quickToId !== safeQuickFromId ? quickToId : "";
+  const safePathFromId = validEntryIds.has(pathFromId) ? pathFromId : "";
+  const safePathToId = validEntryIds.has(pathToId) && pathToId !== safePathFromId ? pathToId : "";
 
   const graphSettings = useGraphSettingsStore();
   const {
@@ -312,6 +339,7 @@ export function GraphPage() {
       )
     : [];
 
+  /** 删除指定关系记录并注册可撤销提示。 */
   function handleDeleteRelationship(id: string) {
     const relationship = relationships.find((item) => item.id === id);
     if (!relationship) return;
@@ -470,6 +498,7 @@ export function GraphPage() {
     physicsControllerRef.current?.wake();
   }, [nodeRepulsion, linkDistance, linkElasticity, centerGravity]);
 
+  /** 为当前选中节点创建一条指向目标词条的新关系。 */
   function addRelationship() {
     if (!selected || !targetId || selected.id === targetId) return;
     createRelationship({
@@ -487,14 +516,31 @@ export function GraphPage() {
     });
     setTargetId("");
   }
-  function arrange() {
-    graphRef.current
-      ?.layout(
+  /** 切换并执行指定的图谱布局算法。 */
+  function runLayout(targetLayout = layoutMode) {
+    setLayoutMode(targetLayout);
+    const graph = graphRef.current;
+    if (!graph) return;
+    if (targetLayout === "circle" || targetLayout === "grid" || targetLayout === "concentric") {
+      graph
+        .layout({
+          name: targetLayout,
+          animate: !reduceMotion,
+          animationDuration: reduceMotion ? 0 : Math.min(700, Math.max(220, animationDuration)),
+          animationEasing: "ease-out-cubic",
+          padding: 90,
+          fit: true,
+        } as unknown as LayoutOptions)
+        .run();
+      return;
+    }
+    graph
+      .layout(
         (mode === "local"
           ? {
               name: "concentric",
-              animate: true,
-              animationDuration: Math.min(900, Math.max(240, animationDuration)),
+              animate: !reduceMotion,
+              animationDuration: reduceMotion ? 0 : Math.min(900, Math.max(240, animationDuration)),
               animationEasing: "ease-out-cubic",
               padding: 100,
               fit: false,
@@ -503,8 +549,8 @@ export function GraphPage() {
               name: "fcose",
               quality: visibleEntries.length > 1200 ? "draft" : "default",
               randomize: false,
-              animate: true,
-              animationDuration: Math.min(900, Math.max(240, animationDuration)),
+              animate: !reduceMotion,
+              animationDuration: reduceMotion ? 0 : Math.min(900, Math.max(240, animationDuration)),
               animationEasing: "ease-out-cubic",
               fit: false,
               padding: 100,
@@ -518,13 +564,80 @@ export function GraphPage() {
       )
       .run();
   }
+  /** 按当前选定的布局模式重新整理图谱节点排布。 */
+  function arrange() {
+    runLayout(layoutMode);
+  }
+  /** 通过快捷连线弹层在两个选定词条间创建双向关系。 */
+  function handleQuickLink() {
+    if (!safeQuickFromId || !safeQuickToId || safeQuickFromId === safeQuickToId) return;
+    createRelationship({
+      sourceEntryId: safeQuickFromId,
+      targetEntryId: safeQuickToId,
+      type: quickType,
+      inverseLabel: inverseFor(quickType),
+      direction: "mutual",
+      strength: null,
+      status: "current",
+      startYear: null,
+      endYear: null,
+      description: "",
+      tags: [],
+    });
+    setQuickToId("");
+    setQuickLinkOpen(false);
+  }
+  /** 使用 Dijkstra 算法查找并高亮两个节点间的无向最短路径。 */
+  function findShortestPath() {
+    const graph = graphRef.current;
+    if (!graph || !safePathFromId || !safePathToId) return;
+    const sourceNode = graph.getElementById(safePathFromId);
+    const targetNode = graph.getElementById(safePathToId);
+    if (sourceNode.empty() || targetNode.empty()) {
+      setPathStatus(t("graph.pathNone"));
+      return;
+    }
+    const dijkstra = graph.elements().dijkstra({ root: sourceNode, directed: false });
+    const distance = dijkstra.distanceTo(targetNode);
+    if (!Number.isFinite(distance)) {
+      graph.elements().removeClass("faded");
+      setPathStatus(t("graph.pathNone"));
+      return;
+    }
+    const path = dijkstra.pathTo(targetNode);
+    graph.elements().addClass("faded");
+    path.removeClass("faded");
+    setPathStatus(t("graph.pathSteps", { steps: path.edges().length }));
+  }
+  /** 清除最短路径高亮状态并恢复全部图谱元素显示。 */
+  function clearShortestPath() {
+    graphRef.current?.elements().removeClass("faded");
+    setPathStatus(null);
+  }
+  /** 将当前完整图谱画布导出为 2 倍分辨率 PNG 图片并触发下载。 */
+  function exportGraphPng() {
+    const graph = graphRef.current;
+    if (!graph) return;
+    const dataUrl = graph.png({
+      full: true,
+      scale: 2,
+      bg: resolvedTheme === "dark" ? "#12151c" : "#f6f4ef",
+    });
+    const link = document.createElement("a");
+    link.href = dataUrl;
+    link.download = "world-graph.png";
+    link.click();
+  }
+  /** 在滑块拖动期间实时预览物理参数变化并唤醒模拟循环。 */
   function previewPhysics(patch: Partial<GraphPhysicsOptions>) {
     physicsOptionsRef.current = { ...physicsOptionsRef.current, ...patch };
     physicsControllerRef.current?.wake();
   }
+  /** 在滑块拖动期间实时更新动画持续时间引用值。 */
   function previewAnimationDuration(value: number) {
     animationDurationRef.current = value;
   }
+  /** 处理图谱容器的键盘缩放（`+`/`-`）与方向键平移操作。 */
   function handleGraphKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const graph = graphRef.current;
     if (!graph) return;
@@ -561,6 +674,7 @@ export function GraphPage() {
 
   return (
     <MotionPage className="space-y-3">
+      <h1 className="sr-only">{t("nav.graph")}</h1>
       <div className="ws-workbench">
         <div className="flex items-center gap-2 ws-workbench-meta">
           <span>{visibleEntries.length} {t("graph.notes")}</span>
@@ -600,12 +714,32 @@ export function GraphPage() {
               <p className="mt-5 text-xs font-semibold uppercase tracking-[.2em] text-[var(--text-faint)]">{t("graph.preparing")}</p>
             </div>
           </div>
+        ) : entries.length === 0 ? (
+          <div className="absolute inset-0 z-10 flex items-center justify-center p-6">
+            <div className="ws-compact-surface max-w-md p-6 text-center">
+              <Network size={28} strokeWidth={1.5} className="mx-auto text-[var(--accent)]" aria-hidden="true" />
+              <h3 className="ws-display mt-3 text-2xl font-semibold text-[var(--text)]">{t("graph.emptyTitle")}</h3>
+              <p className="mt-2 text-xs leading-6 text-[var(--text-muted)]">{t("graph.emptyDescription")}</p>
+              <button
+                type="button"
+                onClick={openCreateEntry}
+                className="ws-button-primary mt-5 inline-flex h-10 items-center gap-2 rounded-full px-5 text-xs font-semibold"
+              >
+                <Plus size={14} />
+                {t("common.createEntry")}
+              </button>
+            </div>
+          </div>
         ) : null}
 
-        <div className="absolute left-3 right-3 top-3 z-20 flex items-center gap-2">
+        <div className="absolute left-3 right-3 top-3 z-20 flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setPanelOpen(!panelOpen)}
+            onClick={() => {
+              setPanelOpen(!panelOpen);
+              setQuickLinkOpen(false);
+              setPathOpen(false);
+            }}
             className="ws-floating-control flex h-9 w-9 items-center justify-center"
             aria-label={t("graph.toggleControls")}
             title={t("graph.toggleControls")}
@@ -619,6 +753,7 @@ export function GraphPage() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={t("graph.search")}
+              aria-label={t("graph.search")}
               className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--text-faint)]"
             />
             {query ? (
@@ -633,7 +768,148 @@ export function GraphPage() {
               </button>
             ) : null}
           </label>
+          {entries.length >= 2 ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickLinkOpen((open) => !open);
+                  setPathOpen(false);
+                  setPanelOpen(false);
+                }}
+                aria-expanded={quickLinkOpen}
+                aria-label={t("graph.quickLink")}
+                title={t("graph.quickLink")}
+                className={`ws-floating-control flex h-9 items-center gap-1.5 px-3 text-xs font-semibold ${quickLinkOpen ? "ws-chip-active" : ""}`}
+              >
+                <Plus size={14} />
+                <span className="hidden sm:inline">{t("graph.quickLink")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPathOpen((open) => !open);
+                  setQuickLinkOpen(false);
+                  setPanelOpen(false);
+                }}
+                aria-expanded={pathOpen}
+                aria-label={t("graph.pathFinder")}
+                title={t("graph.pathFinder")}
+                className={`ws-floating-control flex h-9 items-center gap-1.5 px-3 text-xs font-semibold ${pathOpen ? "ws-chip-active" : ""}`}
+              >
+                <Route size={14} />
+                <span className="hidden sm:inline">{t("graph.pathFinder")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={exportGraphPng}
+                aria-label={t("graph.exportPng")}
+                title={t("graph.exportPng")}
+                className="ws-floating-control flex h-9 items-center gap-1.5 px-3 text-xs font-semibold"
+              >
+                <Download size={14} />
+                <span className="hidden md:inline">{t("graph.exportPng")}</span>
+              </button>
+            </>
+          ) : null}
         </div>
+
+        <AnimatePresence>
+          {quickLinkOpen ? (
+            <motion.div
+              key="graph-quick-link"
+              initial={reduceMotion ? false : popoverMotion.initial}
+              animate={popoverMotion.animate}
+              exit={reduceMotion ? undefined : popoverMotion.exit}
+              transition={reduceMotion ? { duration: 0 } : popoverMotion.transition}
+              className="ws-dropdown-surface absolute left-3 top-14 z-30 w-80 space-y-2.5 p-3 shadow-xl"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold">{t("graph.quickLink")}</span>
+                <button type="button" onClick={() => setQuickLinkOpen(false)} aria-label={t("common.close")} className="rounded p-1 hover:bg-[var(--surface-muted)]"><X size={13} /></button>
+              </div>
+              <SelectMenu
+                value={safeQuickFromId}
+                onChange={setQuickFromId}
+                ariaLabel={t("graph.pathFrom")}
+                className="h-9 w-full"
+                buttonClassName="px-2 text-xs"
+                options={[{ value: "", label: t("graph.pathFrom") }, ...entries.map((entry) => ({ value: entry.id, label: entry.title }))]}
+              />
+              <SelectMenu
+                value={safeQuickToId}
+                onChange={setQuickToId}
+                ariaLabel={t("graph.pathTo")}
+                className="h-9 w-full"
+                buttonClassName="px-2 text-xs"
+                options={[{ value: "", label: t("graph.pathTo") }, ...entries.filter((entry) => entry.id !== safeQuickFromId).map((entry) => ({ value: entry.id, label: entry.title }))]}
+              />
+              <SelectMenu
+                value={quickType}
+                onChange={(value) => setQuickType(value as RelationshipType)}
+                ariaLabel={t("graph.relationship")}
+                className="h-9 w-full"
+                buttonClassName="px-2 text-xs"
+                options={RELATIONSHIP_TYPES.map((type) => ({ value: type, label: t(`relation.${type}`) }))}
+              />
+              <button
+                type="button"
+                disabled={!safeQuickFromId || !safeQuickToId || safeQuickFromId === safeQuickToId}
+                onClick={handleQuickLink}
+                className="ws-button-primary h-9 w-full rounded-lg text-xs font-semibold disabled:opacity-40"
+              >
+                {t("graph.addLink")}
+              </button>
+            </motion.div>
+          ) : null}
+          {pathOpen ? (
+            <motion.div
+              key="graph-path-finder"
+              initial={reduceMotion ? false : popoverMotion.initial}
+              animate={popoverMotion.animate}
+              exit={reduceMotion ? undefined : popoverMotion.exit}
+              transition={reduceMotion ? { duration: 0 } : popoverMotion.transition}
+              className="ws-dropdown-surface absolute left-3 top-14 z-30 w-80 space-y-2.5 p-3 shadow-xl"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold">{t("graph.pathFinder")}</span>
+                <button type="button" onClick={() => setPathOpen(false)} aria-label={t("common.close")} className="rounded p-1 hover:bg-[var(--surface-muted)]"><X size={13} /></button>
+              </div>
+              <SelectMenu
+                value={safePathFromId}
+                onChange={setPathFromId}
+                ariaLabel={t("graph.pathFrom")}
+                className="h-9 w-full"
+                buttonClassName="px-2 text-xs"
+                options={[{ value: "", label: t("graph.pathFrom") }, ...entries.map((entry) => ({ value: entry.id, label: entry.title }))]}
+              />
+              <SelectMenu
+                value={safePathToId}
+                onChange={setPathToId}
+                ariaLabel={t("graph.pathTo")}
+                className="h-9 w-full"
+                buttonClassName="px-2 text-xs"
+                options={[{ value: "", label: t("graph.pathTo") }, ...entries.filter((entry) => entry.id !== safePathFromId).map((entry) => ({ value: entry.id, label: entry.title }))]}
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={!safePathFromId || !safePathToId || safePathFromId === safePathToId}
+                  onClick={findShortestPath}
+                  className="ws-button-primary h-9 flex-1 rounded-lg text-xs font-semibold disabled:opacity-40"
+                >
+                  {t("graph.pathFinder")}
+                </button>
+                {pathStatus ? (
+                  <button type="button" onClick={clearShortestPath} className="ws-button-secondary h-9 rounded-lg px-3 text-xs">
+                    {t("common.close")}
+                  </button>
+                ) : null}
+              </div>
+              {pathStatus ? <p className="text-xs font-medium text-[var(--accent)]">{pathStatus}</p> : null}
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
 
         {panelOpen ? (
           <GraphControls
@@ -647,56 +923,74 @@ export function GraphPage() {
             eraYear={eraYear}
             setEraYear={setEraYear}
             settings={graphSettings}
+            layoutMode={layoutMode}
+            setLayoutMode={runLayout}
             previewPhysics={previewPhysics}
             previewAnimationDuration={previewAnimationDuration}
           />
         ) : null}
 
         {selected ? (
-          <NodePanel
-            entry={selected}
-            relationships={selectedRelations}
-            entries={entries}
-            targetId={targetId}
-            setTargetId={setTargetId}
-            relationType={relationType}
-            setRelationType={setRelationType}
-            direction={direction}
-            setDirection={setDirection}
-            status={status}
-            setStatus={setStatus}
-            addRelationship={addRelationship}
-            deleteRelationship={handleDeleteRelationship}
-            close={() => {
-              setSelectedId(null);
-              graphRef.current?.elements().removeClass("faded");
-            }}
-            focus={() => {
-              setFocusId(selected.id);
-              setMode("local");
-            }}
-            open={() => navigate(`/entries/${selected.id}`)}
-          />
-        ) : null}
-        {selectedRelationship ? (
-          <RelationshipPanel
-            relationship={selectedRelationship}
-            entries={entries}
-            close={() => setSelectedRelationshipId(null)}
-            remove={() => {
-              handleDeleteRelationship(selectedRelationship.id);
-              setSelectedRelationshipId(null);
-            }}
-          />
+          <motion.div
+            key="graph-node-panel"
+            initial={reduceMotion ? false : sheetPanel.initial}
+            animate={sheetPanel.animate}
+            transition={reduceMotion ? { duration: 0 } : sheetPanel.transition}
+            className="ws-sheet-overlay z-20"
+          >
+            <NodePanel
+              entry={selected}
+              relationships={selectedRelations}
+              entries={entries}
+              targetId={targetId}
+              setTargetId={setTargetId}
+              relationType={relationType}
+              setRelationType={setRelationType}
+              direction={direction}
+              setDirection={setDirection}
+              status={status}
+              setStatus={setStatus}
+              addRelationship={addRelationship}
+              deleteRelationship={handleDeleteRelationship}
+              close={() => {
+                setSelectedId(null);
+                graphRef.current?.elements().removeClass("faded");
+              }}
+              focus={() => {
+                setFocusId(selected.id);
+                setMode("local");
+              }}
+              open={() => navigate(`/entries/${selected.id}`)}
+            />
+          </motion.div>
+        ) : selectedRelationship ? (
+          <motion.div
+            key="graph-relationship-panel"
+            initial={reduceMotion ? false : sheetPanel.initial}
+            animate={sheetPanel.animate}
+            transition={reduceMotion ? { duration: 0 } : sheetPanel.transition}
+            className="ws-sheet-overlay z-20"
+          >
+            <RelationshipPanel
+              relationship={selectedRelationship}
+              entries={entries}
+              update={(patch) => updateRelationship(selectedRelationship.id, patch)}
+              close={() => setSelectedRelationshipId(null)}
+              remove={() => {
+                handleDeleteRelationship(selectedRelationship.id);
+                setSelectedRelationshipId(null);
+              }}
+            />
+          </motion.div>
         ) : null}
 
-        <div className="ws-floating-control absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center overflow-hidden">
+        <div className="ws-floating-control absolute bottom-3 left-1/2 z-20 flex w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center overflow-hidden whitespace-nowrap">
           <button
             type="button"
             onClick={() => {
               if (graphRef.current) fitGraph(graphRef.current);
             }}
-            className="flex h-9 items-center gap-2 px-3 text-xs hover:bg-[var(--surface-muted)]"
+            className="flex h-9 shrink-0 items-center gap-2 px-3 text-xs hover:bg-[var(--surface-muted)]"
           >
             <Maximize2 size={14} />
             {t("graph.fit")}
@@ -704,11 +998,41 @@ export function GraphPage() {
           <button
             type="button"
             onClick={arrange}
-            className="flex h-9 items-center gap-2 border-l border-[var(--border)] px-3 text-xs hover:bg-[var(--surface-muted)]"
+            className="flex h-9 shrink-0 items-center gap-2 border-l border-[var(--border)] px-3 text-xs hover:bg-[var(--surface-muted)]"
           >
             <RefreshCw size={14} />
             {t("graph.stabilize")}
           </button>
+          <LayoutGroup id="graph-layout-mode">
+            <div className="hidden items-center gap-0.5 border-l border-[var(--border)] px-1 sm:flex">
+              {([
+                { id: "force" as const, label: t("graph.layoutForce") },
+                { id: "concentric" as const, label: t("graph.layoutConcentric") },
+                { id: "circle" as const, label: t("graph.layoutCircle") },
+                { id: "grid" as const, label: t("graph.layoutGrid") },
+              ]).map((item) => {
+                const active = layoutMode === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => runLayout(item.id)}
+                    aria-pressed={active}
+                    className={`relative h-7 rounded-md px-2 text-[11px] font-semibold transition-colors ${active ? "text-[var(--text)]" : "text-[var(--text-muted)] hover:text-[var(--text)]"}`}
+                  >
+                    {active ? (
+                      <motion.span
+                        layoutId="graph-layout-pill"
+                        transition={reduceMotion ? { duration: 0 } : swissSpring}
+                        className="ws-pill-glide rounded-md"
+                      />
+                    ) : null}
+                    <span className="relative z-10">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
         </div>
       </section>
     </MotionPage>
@@ -726,9 +1050,12 @@ type ControlsProps = {
   eraYear: string;
   setEraYear: (value: string) => void;
   settings: GraphSettingsStore;
+  layoutMode: "force" | "concentric" | "circle" | "grid";
+  setLayoutMode: (layout: "force" | "concentric" | "circle" | "grid") => void;
   previewPhysics: (patch: Partial<GraphPhysicsOptions>) => void;
   previewAnimationDuration: (value: number) => void;
 };
+/** 图谱设置浮层控制面板，包含过滤条件、节点分组及力导向物理参数调节。 */
 function GraphControls(props: ControlsProps) {
   const settings = props.settings;
   const { t } = useI18n();
@@ -767,6 +1094,27 @@ function GraphControls(props: ControlsProps) {
               <Focus size={13} />
               {t("graph.local")}
             </button>
+          </div>
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--surface-muted)] p-1 sm:hidden">
+            {([
+              { id: "force" as const, label: t("graph.layoutForce") },
+              { id: "concentric" as const, label: t("graph.layoutConcentric") },
+              { id: "circle" as const, label: t("graph.layoutCircle") },
+              { id: "grid" as const, label: t("graph.layoutGrid") },
+            ]).map((item) => {
+              const active = props.layoutMode === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => props.setLayoutMode(item.id)}
+                  aria-pressed={active}
+                  className={`rounded-md py-1.5 text-xs ${active ? "bg-[var(--surface-raised)] font-semibold text-[var(--text)] shadow" : "text-[var(--text-faint)]"}`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
           </div>
           {props.mode === "local" ? (
             <>
@@ -917,6 +1265,7 @@ function GraphControls(props: ControlsProps) {
   );
 }
 
+/** 单个节点着色分组的查询规则与颜色编辑器组件。 */
 function GroupEditor({
   group,
   update,
@@ -954,6 +1303,7 @@ function GroupEditor({
   );
 }
 
+/** 布尔开关控件组件，用于切换图谱过滤选项。 */
 function Toggle({
   label,
   value,
@@ -980,6 +1330,7 @@ function Toggle({
     </button>
   );
 }
+/** 实时数值滑块控件组件。 */
 function Range({
   label,
   value,
@@ -1014,6 +1365,7 @@ function Range({
   );
 }
 
+/** 延迟提交型数值滑块组件，拖动时仅触发预览并在释放或失焦后持久化提交。 */
 function DeferredRange({
   label,
   value,
@@ -1043,12 +1395,14 @@ function DeferredRange({
     setDraft(value);
   }, [value]);
 
+  /** 更新本地草稿数值并触发实时预览回调。 */
   function updateDraft(next: number) {
     draftRef.current = next;
     setDraft(next);
     previewValue?.(next);
   }
 
+  /** 结束交互并将变更后的草稿值提交至状态存储。 */
   function commit() {
     interactingRef.current = false;
     if (draftRef.current !== value) setValue(draftRef.current);
@@ -1104,6 +1458,7 @@ type NodePanelProps = {
   focus: () => void;
   open: () => void;
 };
+/** 选中节点的侧边详情面板，展示词条摘要、已有关系列表及快速新建关系表单。 */
 function NodePanel(props: NodePanelProps) {
   const { t } = useI18n();
   return (
@@ -1240,14 +1595,17 @@ function NodePanel(props: NodePanelProps) {
   );
 }
 
+/** 选中关系边的侧边编辑面板，支持修改关系类型、方向、状态、年代与备注。 */
 function RelationshipPanel({
   relationship,
   entries,
+  update,
   close,
   remove,
 }: {
   relationship: EntryRelationship;
   entries: Entry[];
+  update: (patch: Partial<EntryRelationship>) => void;
   close: () => void;
   remove: () => void;
 }) {
@@ -1259,10 +1617,10 @@ function RelationshipPanel({
     (entry) => entry.id === relationship.targetEntryId,
   );
   return (
-    <aside className="ws-panel-enter-right absolute left-3 right-3 top-3 z-20 rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface-solid)_96%,transparent)] p-4 text-[var(--text)] shadow-2xl backdrop-blur-xl sm:left-auto sm:w-72">
+    <aside className="ws-panel-enter-right absolute bottom-3 left-3 right-3 top-3 z-20 overflow-y-auto rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface-solid)_96%,transparent)] p-4 text-[var(--text)] shadow-2xl backdrop-blur-xl sm:bottom-auto sm:left-auto sm:max-h-[calc(100%-1.5rem)] sm:w-80">
       <div className="flex items-center justify-between">
         <p className="text-[10px] font-semibold uppercase tracking-[.15em] text-[var(--text-faint)]">
-          {t("graph.relationship")}
+          {t("graph.editRelationship")}
         </p>
         <button
           type="button"
@@ -1274,18 +1632,103 @@ function RelationshipPanel({
           <X size={15} />
         </button>
       </div>
-      <div className="mt-4 text-center">
-        <b className="block text-sm text-[var(--text)]">{source?.title}</b>
-        <div className="my-3 text-[var(--text-faint)]">↓</div>
-        <span className="rounded-full bg-[var(--surface-muted)] px-3 py-1 text-xs">
-          {t(`relation.${relationship.type}`)}
-        </span>
-        <b className="mt-3 block text-sm text-[var(--text)]">{target?.title}</b>
+      <div className="mt-3 rounded-lg bg-[var(--surface-muted)] p-3 text-center">
+        <b className="block truncate text-sm text-[var(--text)]">{source?.title}</b>
+        <div className="my-1.5 text-xs text-[var(--text-faint)]">{relationship.direction === "mutual" ? "↔" : "↓"}</div>
+        <b className="block truncate text-sm text-[var(--text)]">{target?.title}</b>
+      </div>
+      <div className="mt-4 space-y-3">
+        <SelectMenu
+          value={relationship.type}
+          onChange={(value) => {
+            const type = value as RelationshipType;
+            update({ type, inverseLabel: inverseFor(type) });
+          }}
+          ariaLabel={t("graph.relationship")}
+          className="h-10 w-full"
+          buttonClassName="text-xs"
+          options={RELATIONSHIP_TYPES.map((type) => ({ value: type, label: t(`relation.${type}`) }))}
+        />
+        <div className="grid grid-cols-2 gap-2">
+          <SelectMenu
+            value={relationship.direction}
+            onChange={(value) => update({ direction: value as RelationshipDirection })}
+            ariaLabel={t("graph.directed")}
+            className="h-10"
+            buttonClassName="text-xs"
+            options={[
+              { value: "directed", label: t("graph.directed") },
+              { value: "mutual", label: t("graph.mutual") },
+            ]}
+          />
+          <SelectMenu
+            value={relationship.status}
+            onChange={(value) => update({ status: value as RelationshipStatus })}
+            ariaLabel={t("timeline.status")}
+            className="h-10"
+            buttonClassName="text-xs"
+            options={["current", "former", "rumored", "secret"].map((value) => ({
+              value: value as RelationshipStatus,
+              label: t(`graph.${value}`),
+            }))}
+          />
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          <label className="block text-[10px] text-[var(--text-faint)]">
+            {t("graph.strength")}
+            <input
+              type="number"
+              min={1}
+              max={5}
+              value={relationship.strength ?? ""}
+              onChange={(event) =>
+                update({
+                  strength: event.target.value
+                    ? Math.min(5, Math.max(1, Number(event.target.value)))
+                    : null,
+                })
+              }
+              placeholder="1–5"
+              className="ws-input mt-1 h-9 w-full rounded-md px-2 text-xs"
+            />
+          </label>
+          <label className="block text-[10px] text-[var(--text-faint)]">
+            {t("graph.startYear")}
+            <input
+              type="number"
+              value={relationship.startYear ?? ""}
+              onChange={(event) =>
+                update({ startYear: event.target.value ? Number(event.target.value) : null })
+              }
+              className="ws-input mt-1 h-9 w-full rounded-md px-2 text-xs"
+            />
+          </label>
+          <label className="block text-[10px] text-[var(--text-faint)]">
+            {t("graph.endYear")}
+            <input
+              type="number"
+              value={relationship.endYear ?? ""}
+              onChange={(event) =>
+                update({ endYear: event.target.value ? Number(event.target.value) : null })
+              }
+              className="ws-input mt-1 h-9 w-full rounded-md px-2 text-xs"
+            />
+          </label>
+        </div>
+        <label className="block text-[10px] text-[var(--text-faint)]">
+          {t("graph.relationshipNotes")}
+          <textarea
+            value={relationship.description}
+            onChange={(event) => update({ description: event.target.value })}
+            rows={3}
+            className="ws-input mt-1 w-full rounded-md p-2 text-xs"
+          />
+        </label>
       </div>
       <button
         type="button"
         onClick={remove}
-        className="mt-5 flex h-9 w-full items-center justify-center gap-2 rounded-md bg-red-500/10 text-xs text-red-500"
+        className="mt-4 flex h-9 w-full items-center justify-center gap-2 rounded-md bg-red-500/10 text-xs font-semibold text-red-500 hover:bg-red-500/15"
       >
         <Trash2 size={13} />
         {t("graph.deleteRelationship")}

@@ -2,114 +2,78 @@
 
 [![Quality](https://github.com/Quyen090hk/worldStudio/actions/workflows/quality.yml/badge.svg)](https://github.com/Quyen090hk/worldStudio/actions/workflows/quality.yml)
 
-A local-first React workspace for creating fictional worlds. World Studio keeps
-lore entries, relationships, maps, chronology, visual references, and planning
-cards connected without requiring an account or server.
+一张安静的本地世界观书桌——把小说正文、人物小传、地图图钉、时间线、关系网和草稿灵感摊开在同一张桌面上，不登录、不上云、不打扰你写字。
 
-## Why this project exists
+## 为什么做这个工具
 
-Worldbuilding tools often split writing, reference images, timelines, and
-relationships across unrelated applications. World Studio treats an entry as a
-shared domain object: the same character or location can appear in the editor,
-graph, map, timeline, canvas, search, and asset library without duplicating its
-source data.
+写长篇或者带团建设定的时候，最烦的往往不是“没灵感”，而是东西散了一地：人物小传躺在一个文件夹里，时间线记在另一个表格里，地图是几张改了名字的 PNG，写了三万字突然发现某个配角早在十年前就该退场。
 
-## Product highlights
+**World Studio** 想解决的就是这件小事。在这里，“词条”是最底层的共同底座——你建了一个人物或一座城，它在编辑器、关系图、地图标记、编年轴、自由画布和全局搜索里指向的是同一份数据；改了一处名字或摘要，整张桌面上有关联的地方都会跟着一起更新。
 
-- Resilient Tiptap rich-text editor with local drafts, revisions, outline
-  navigation, entry references, asset images, and a compatibility fallback
-- Interactive Cytoscape relationship graph with filtering, focus views, and
-  configurable layout behavior
-- Image-based maps with layers, markers, routes, and linked entries
-- Timeline records and eras with uncertainty and relationship-derived ranges
-- Spatial canvas with draggable entry cards, notes, labeled connections, and
-  live connector geometry
-- Search across entries, page destinations, tags, summaries, and document text
-- Multi-world isolation, portable JSON backups, validation, and data migration
-- Responsive English/Chinese interface with keyboard navigation, focus
-  management, reduced-motion support, light theme, and dark theme
+## 桌面上面有什么
 
-## Architecture at a glance
+- **书稿与创作流（Manuscript）**
+  - 按「卷 / 章 / 场景」整理结构，切到**软木板**模式可以一边看全篇节奏一边随手改梗概；点开**专注模式**，桌面与手机都能收起旁栏安静码字。
+  - 如果你本地跑了大模型或手头有 OpenAI 兼容接口（例如 DeepSeek、Ollama 等），可以在工具栏打开**写作助手**，对整节或划选片段做「规划 → 起草 → 审校 → 预览替换」。所有改写都需要你点确认才会落进正文，原文随时可恢复；API Key 只留在当前页面内存里，不落盘也不上传给第三方。
+- **设定档案（Entries）**
+  - 统一收录角色、地点、组织、器物与事件，支持列表与卡片视图，长列表采用分段加载避免卡顿。
+  - 基于 Tiptap / ProseMirror 的富文本编辑器，自带文档大纲、本地草稿抢救、修订快照、词条 `@` 引用和 Markdown 导入导出；HTML 内容经过白名单结构化净化，导入旧备份也不会执行脏脚本。
+  - **RuiC 交互角色卡**：创建或编辑角色时，可直接导入由 [RuiC-card-skill](https://github.com/HRuiCcc/RuiC-card-skill) 生成的立绘分层包（解压后选中工程目录/`web/` 文件夹，或直接多选 `card-config.json` 与 PNG 图层）。支持鼠标/触控旋转、键盘转动、正反面翻卡、四种材质光泽、景深和箔面开关；图层资源会完整保存在本地素材库与备份文件中。
+- **地图、关系网、编年与自由画布（Map / Graph / Timeline / Canvas）**
+  - **地图**：上传多张地形或区域底图，划分图层、扎下可拖动的地点标记、连出路线并直接关联设定词条。
+  - **关系网**：基于 Cytoscape 与 fCoSE，支持力导向、同心圆、环形与网格布局切换、局部关系聚焦、历史年份筛查、隐藏秘密关系和导出 PNG。
+  - **编年**：按纪元分组、缩放时间尺、记录不确定年份，并用方向键/拖拽调整事件节点（支持一步撤销）。
+  - **自由画布**：拖拽便签卡、吸附设定卡、拉出带文字说明的连线，搭配网格整理与小地图；这几个空间工具在手机窄屏下也保留了全部核心入口，不会一换小屏就找不到按钮。
+- **素材库、灵感摘录与本地文件夹镜像**
+  - 集中管理图片/音视频等参考资料，删除前会先检查正与哪些词条或章节绑定；灵感页自带双语开篇引语，也可以随时写下自己喜欢的句子。
+  - 可以在**设置 → 本地工作区**给每个世界绑定一个本机文件夹，把词条和章节双向镜像为可阅读、可编辑的 `.md` 文件；如果发现本地文件被改动过，工具会先停下来请你对比“保留浏览器 / 采用本地 / 两者并存”，合并前自动在 `.world-studio/recovery` 留一份底稿。
 
-```mermaid
-flowchart TD
-  UI["Feature routes and editors"] --> Store["Zustand domain stores"]
-  Store --> Adapter["Persistence adapters"]
-  Adapter --> DB["IndexedDB records and blobs"]
-  Store --> Snapshot["Versioned workspace snapshots"]
-  Snapshot --> Transfer["Validated import and export"]
-```
+## 在本地跑起来
 
-Routes and the editor are lazy-loaded. Cytoscape and graph layout libraries are
-kept in separate chunks so users do not download specialist tools before
-opening the corresponding feature. See [Architecture](docs/ARCHITECTURE.md) for data
-boundaries, reliability decisions, and trade-offs.
-
-## Technology
-
-| Area | Choice |
-| --- | --- |
-| UI | React 19, TypeScript, Tailwind CSS, Motion |
-| Routing | React Router with lazy route modules and recovery boundaries |
-| State | Feature-scoped Zustand stores |
-| Persistence | IndexedDB with queued writes and normalized entry records |
-| Editing | Tiptap / ProseMirror with a plain-content recovery editor |
-| Graph | Cytoscape and fCoSE |
-| Testing | Vitest and Playwright |
-| Delivery | Vite, bundle budgets, GitHub Actions |
-
-## Run locally
-
-Node.js 22 and npm are recommended.
+推荐 **Node.js 22+** 与 npm：
 
 ```bash
 npm ci
 npm run dev
 ```
 
-The application is local-first. Structured world data, drafts, map images, and
-asset files live in IndexedDB. Small interface preferences use `localStorage`
-or `sessionStorage`. Use **Settings → Workspace backup** before clearing browser
-site data.
+打开终端提示的本地地址即可直接使用，不需要配置数据库或启动额外后端服务。
 
-## Quality checks
+## 数据存放在哪里，边界在哪里
+
+- **纯本地优先**：所有设定、正文、地图图片与媒体文件都保存在浏览器的 **IndexedDB**，语言/主题等轻量偏好存放在 `localStorage`（隐私模式禁用存储时也能正常启动）；生产构建自带离线 PWA 外壳（Service Worker），断网也能打开工作桌。
+- **记得偶尔备份**：清除浏览器站点数据会一并清空本地设定，建议顺手在**设置 → 工作区备份**导出 `.json`（支持单世界或全世界打包），或者绑定一个本机同步文件夹。
+- **刻意不做的事**：这是一个面向单人创作者的纯浏览器桌面应用，有意**不做**账号体系、实时多人协同或云端冲突仲裁，换来的是零部署成本、打开即写、数据完全由你自己拿着。
+
+## 技术与质量日常
+
+| 模块 | 选型与说明 |
+| :--- | :--- |
+| 前端基础 | React 19、TypeScript、Tailwind CSS v4、Motion（完整尊重系统减动效偏好） |
+| 路由与分包 | React Router 按模块懒加载，英文/中文词典按需动态分包，支持离线 PWA 外壳 |
+| 状态与存储 | 按领域拆分的 Zustand Store + IndexedDB 串行写入队列 + 可恢复草稿/全局撤销栈 |
+| 富文本与图谱 | Tiptap 3（含损坏内容纯文本恢复模式）、Cytoscape + fCoSE |
+| 安全与可维护性 | 备份及剪贴板 HTML 结构化净化、全量函数中文 JSDoc 注释、依赖漏洞与开源许可 CI 门禁 |
+| 架构文档 | 深入的数据流与可靠性取舍见 [Architecture](docs/ARCHITECTURE.md) 与 [本地工作区说明](docs/LOCAL_WORKSPACE.zh-CN.md) |
+
+日常开发与提测命令：
 
 ```bash
-npm run lint
-npm test
-npm run build
-npm run check:bundle
+npm run lint             # ESLint 静态检查
+npm test                 # Vitest 单元测试
+npm run build            # TypeScript 编译与 Vite 生产构建
+npm run check:bundle     # 检查首屏、最大 JS 与样式表 gzip 预算
+npm run check:licenses   # 扫描全部依赖开源许可证合规性
+npm run audit:security   # 检查官方 npm 源高危漏洞
 ```
 
-Install Chromium once before running browser workflows:
+运行浏览器端到端回归测试前，先安装一次 Chromium：
 
 ```bash
 npx playwright install chromium
 npm run test:e2e
 ```
 
-The suite currently covers 65 unit tests plus browser flows for entry creation,
-rich-text persistence after reload, world creation, backup export, mobile
-navigation, theme switching, and unknown routes. GitHub Actions runs lint,
-tests, production build, bundle budgets, and Playwright on pushes and pull
-requests.
+## 开源许可
 
-## Reliability model
-
-- Editor input is mirrored to a recoverable draft before the user leaves the
-  page; explicit revisions provide a second recovery layer.
-- Writes to shared IndexedDB records are serialized to avoid stale writes
-  overtaking newer state.
-- Entry deletion cleans dependent graph, map, timeline, canvas, asset, and
-  document references as one domain operation.
-- Backups carry a format version and are validated before replacing the active
-  workspace.
-- Route and editor error boundaries isolate failures instead of poisoning later
-  navigation in the same browser session.
-
-## Scope and trade-offs
-
-This is intentionally a browser-only, single-user workspace. It does not claim
-real-time collaboration, cloud synchronization, authentication, or server-side
-conflict resolution. Those capabilities would require a different persistence
-and authorization architecture rather than another client-side store.
+[MIT License](LICENSE) · 2026 Quyen

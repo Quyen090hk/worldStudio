@@ -1,5 +1,9 @@
 import type { Entry } from "../../features/entries/types";
 
+const contentTextCache = new WeakMap<Entry, string>();
+const blockTypes = new Set(["doc", "paragraph", "heading", "blockquote", "listItem", "taskItem", "codeBlock", "tableCell", "tableRow"]);
+
+/** 去除 HTML 标签与常见实体并统一转为小写及单空格，用于搜索匹配归一化。 */
 function normalize(value: string) {
   return value
     .replace(/<[^>]*>/g, " ")
@@ -9,6 +13,7 @@ function normalize(value: string) {
     .trim();
 }
 
+/** 将 HTML 字符串解码并折叠空白为可读纯文本，用于旧格式词条正文提取。 */
 function plainText(value: string) {
   return value
     .replace(/<[^>]*>/g, " ")
@@ -22,9 +27,41 @@ function plainText(value: string) {
     .trim();
 }
 
+/** 递归遍历 Tiptap JSON 文档节点并收集读者可见文本及块级分隔空格。 */
+function documentText(node: unknown, parts: string[]) {
+  if (!node || typeof node !== "object") return;
+  const record = node as { type?: unknown; text?: unknown; content?: unknown };
+  if (record.type === "text" && typeof record.text === "string") parts.push(record.text);
+  if (Array.isArray(record.content)) record.content.forEach((child) => documentText(child, parts));
+  if (typeof record.type === "string" && blockTypes.has(record.type)) parts.push(" ");
+}
+
+/** 提取词条对读者可见的纯文本正文（兼容 Tiptap JSON 与旧版 HTML/纯文本，结果按对象引用缓存）。 */
+export function getEntrySearchText(entry: Entry) {
+  const cached = contentTextCache.get(entry);
+  if (cached !== undefined) return cached;
+  let text: string | null = null;
+  if (entry.content.trimStart().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(entry.content) as { format?: unknown; document?: { type?: unknown } };
+      if (parsed.format === "tiptap" && parsed.document?.type === "doc") {
+        const parts: string[] = [];
+        documentText(parsed.document, parts);
+        text = parts.join("").replace(/\s+/gu, " ").trim();
+      }
+    } catch {
+      // Legacy plain text and HTML are handled below.
+    }
+  }
+  text ??= plainText(entry.content);
+  contentTextCache.set(entry, text);
+  return text;
+}
+
+/** 根据查询词定位正文命中片段并截取摘要，未命中正文时回退到词条简介或全文开头。 */
 export function getEntrySearchExcerpt(entry: Entry, query: string, length = 110) {
-  const fallback = entry.summary || plainText(entry.content) || "";
-  const body = plainText(entry.content);
+  const body = getEntrySearchText(entry);
+  const fallback = entry.summary || body;
   const token = normalize(query).split(" ").find(Boolean);
   if (!token || !body.toLocaleLowerCase().includes(token)) return fallback;
   const index = body.toLocaleLowerCase().indexOf(token);
@@ -33,11 +70,12 @@ export function getEntrySearchExcerpt(entry: Entry, query: string, length = 110)
   return `${start > 0 ? "…" : ""}${excerpt}${start + length < body.length ? "…" : ""}`;
 }
 
+/** 计算词条对全部查询词项的匹配相关性得分，任一词项缺失时返回 null。 */
 function scoreEntry(entry: Entry, tokens: string[]) {
   const title = normalize(entry.title);
   const summary = normalize(entry.summary);
   const tags = entry.tags.map(normalize);
-  const content = normalize(entry.content);
+  const content = normalize(getEntrySearchText(entry));
   const properties = (entry.properties ?? [])
     .map((property) => `${property.label} ${Array.isArray(property.value) ? property.value.join(" ") : property.value}`)
     .join(" ");
@@ -56,6 +94,7 @@ function scoreEntry(entry: Entry, tokens: string[]) {
   }, 0);
 }
 
+/** 按多词项匹配度、更新时间及标题对词条列表过滤排序；空查询时按最近更新时间返回前 limit 条。 */
 export function searchEntries(entries: Entry[], query: string, limit = 8) {
   const normalizedQuery = normalize(query);
   const tokens = normalizedQuery.split(" ").filter(Boolean);

@@ -40,6 +40,7 @@ const LEGACY_RELATIONSHIP_TYPES: Record<string, RelationshipType> = {
   自定义: "Custom",
 };
 
+/** 将历史或未知的关系类型字符串规范化为标准 `RelationshipType` 枚举值。 */
 export function normalizeRelationshipType(value: unknown): RelationshipType {
   if (
     typeof value === "string" &&
@@ -52,6 +53,7 @@ export function normalizeRelationshipType(value: unknown): RelationshipType {
     : "Custom";
 }
 
+/** 返回指定关系类型对应的反向关系标签。 */
 export function inverseFor(type: RelationshipType) {
   const values: Partial<Record<RelationshipType, string>> = {
     "Parent of": "Child of",

@@ -1,9 +1,9 @@
 import { useGraphSettingsStore } from "../graph/stores/useGraphSettingsStore";
 import { WORKSPACE_BACKUP_VERSION, createWorkspaceSnapshot, remapWorkspaceBackupWorld, restoreWorkspaceBackup, restoreWorkspaceSnapshot, type WorkspaceBackup } from "../settings/workspaceBackup";
-import { useWorldRegistryStore, type WorldRecord } from "./stores/useWorldRegistryStore";
+import { stageWorldRegistry, useWorldRegistryStore, type WorldRecord } from "./stores/useWorldRegistryStore";
 import { useWorldStore } from "./stores/useWorldStore";
 import { deleteWorldWorkspace, loadWorldWorkspace, saveWorldWorkspace } from "./workspaceStorage";
-import { hydrateWorkspaceStores } from "./hydrateWorkspaceStores";
+import { flushWorkspacePersistence, hydrateWorkspaceStores } from "./hydrateWorkspaceStores";
 import { removeAssetFile } from "../assets/assetStorage";
 import { removeMapImage } from "../map/utils/mapImageStorage";
 import {
@@ -12,16 +12,20 @@ import {
 } from "./worldResourceReferences";
 import { DEFAULT_TIMELINE_LANES, DEFAULT_WORLD_YEAR_FORMAT } from "../timeline/timelineModel";
 import { useManuscriptStore } from "../manuscript/stores/useManuscriptStore";
+import { withWorldWorkspaceTransition } from "./workspaceActivity";
 
+/** 生成带指定前缀的唯一标识符。 */
 function id(prefix: string) {
   return `${prefix}-${crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`}`;
 }
 
+/** 构造包含创建与更新时间戳的世界注册表记录。 */
 function record(idValue: string, name: string, description: string): WorldRecord {
   const now = new Date().toISOString();
   return { id: idValue, name, description, createdAt: now, updatedAt: now };
 }
 
+/** 为新创建的世界生成空白工作区快照备份结构。 */
 function blankBackup(world: WorldRecord): WorkspaceBackup {
   const mapId = id("map");
   const graph = useGraphSettingsStore.getState();
@@ -59,6 +63,7 @@ function blankBackup(world: WorldRecord): WorkspaceBackup {
   };
 }
 
+/** 恢复已存储的世界工作区状态，并根据选项决定保留或合并手稿数据。 */
 async function restoreStoredWorkspace(
   workspace: WorkspaceBackup,
   worldId: string,
@@ -75,16 +80,22 @@ async function restoreStoredWorkspace(
     activeNodeByManuscript: manuscriptState.activeNodeByManuscript,
   };
   const localWorkspace = remapWorkspaceBackupWorld(workspace, worldId);
-  const portableManuscripts = localWorkspace.data.manuscripts;
   if (localWorkspace.storage === "snapshot") {
     restoreWorkspaceSnapshot(localWorkspace);
   } else {
     const containsPortableFiles =
       localWorkspace.data.atlas.images.length > 0 ||
       localWorkspace.data.assetLibrary.files.length > 0;
-    if (containsPortableFiles) await restoreWorkspaceBackup(localWorkspace);
+    if (containsPortableFiles) await restoreWorkspaceBackup(localWorkspace, { targetWorldId: worldId });
     else restoreWorkspaceSnapshot(localWorkspace);
   }
+  const restoredManuscriptState = useManuscriptStore.getState();
+  const portableManuscripts = {
+    items: restoredManuscriptState.manuscripts,
+    nodes: restoredManuscriptState.nodes,
+    activeManuscriptByWorld: restoredManuscriptState.activeManuscriptByWorld,
+    activeNodeByManuscript: restoredManuscriptState.activeNodeByManuscript,
+  };
   if (!options.mergePortableManuscripts) {
     useManuscriptStore.setState(existingManuscripts);
     return;
@@ -117,6 +128,7 @@ async function restoreStoredWorkspace(
   });
 }
 
+/** 初始化世界注册表并确保当前活跃世界拥有已保存的工作区快照。 */
 export async function initializeWorldRegistry() {
   await hydrateWorkspaceStores();
   const registry = useWorldRegistryStore.getState();
@@ -128,6 +140,7 @@ export async function initializeWorldRegistry() {
     await saveWorldWorkspace(current.id, await createWorkspaceSnapshot());
 }
 
+/** 将当前活跃世界的状态同步到注册表并持久化工作区快照。 */
 export async function saveActiveWorld() {
   await hydrateWorkspaceStores();
   const registry = useWorldRegistryStore.getState();
@@ -135,23 +148,68 @@ export async function saveActiveWorld() {
   const profile = useWorldStore.getState().profile;
   registry.upsert({ id: registry.activeWorldId, ...profile });
   await saveWorldWorkspace(registry.activeWorldId, await createWorkspaceSnapshot());
+  await flushWorkspacePersistence();
 }
 
-export async function switchWorld(targetId: string) {
+/** 在工作区过渡队列中切换到指定 ID 的世界。 */
+export function switchWorld(targetId: string) {
+  return withWorldWorkspaceTransition(() => switchWorldData(targetId));
+}
+/** 执行切换世界的数据保存、目标加载、持久化刷盘与失败回滚逻辑。 */
+async function switchWorldData(targetId: string) {
   await hydrateWorkspaceStores();
   const registry = useWorldRegistryStore.getState();
   if (targetId === registry.activeWorldId) return;
   const backup = await loadWorldWorkspace(targetId);
   if (!backup) throw new Error("World workspace not found");
   await saveActiveWorld();
-  await restoreStoredWorkspace(backup, targetId);
-  registry.setActive(targetId);
-  registry.upsert({ ...registry.worlds.find((world) => world.id === targetId)!, updatedAt: new Date().toISOString() });
+  const recovery = await captureWorkspaceRecovery();
+  try {
+    await restoreStoredWorkspace(backup, targetId);
+    await flushWorkspacePersistence();
+    if (backup.storage !== "snapshot") {
+      await saveWorldWorkspace(targetId, await createWorkspaceSnapshot());
+    }
+    const worlds = useWorldRegistryStore.getState().worlds.map((world) =>
+      world.id === targetId ? { ...world, updatedAt: new Date().toISOString() } : world,
+    );
+    await stageWorldRegistry(worlds, targetId);
+    useWorldRegistryStore.getState().replace(worlds, targetId);
+  } catch (error) {
+    await recovery();
+    throw error;
+  }
 }
 
+/** 捕获当前内存工作区与手稿状态，返回用于异常回滚的恢复函数。 */
+async function captureWorkspaceRecovery() {
+  const snapshot = await createWorkspaceSnapshot();
+  const registry = useWorldRegistryStore.getState();
+  const state = useManuscriptStore.getState();
+  // Snapshot export sanitizes references against one world's entries. Preserve
+  // the complete writing project when rolling back a failed world operation.
+  const manuscripts = {
+    manuscripts: state.manuscripts,
+    nodes: state.nodes,
+    activeManuscriptByWorld: state.activeManuscriptByWorld,
+    activeNodeByManuscript: state.activeNodeByManuscript,
+  };
+  return async () => {
+    restoreWorkspaceSnapshot(snapshot);
+    useManuscriptStore.setState(manuscripts);
+    useWorldRegistryStore.getState().replace(registry.worlds, registry.activeWorldId);
+    // Restore memory even when storage is still unavailable, and attempt every
+    // compensating write without replacing the original failure.
+    await Promise.allSettled([
+      flushWorkspacePersistence(),
+      stageWorldRegistry(registry.worlds, registry.activeWorldId),
+    ]);
+  };
+}
+
+/** 创建新的空白世界并切换为当前活跃世界。 */
 export async function createWorld(name: string, description: string) {
   await hydrateWorkspaceStores();
-  await saveActiveWorld();
   const world = record(id("world"), name.trim(), description.trim());
   await saveWorldWorkspace(world.id, blankBackup(world));
   useWorldRegistryStore.getState().upsert(world);
@@ -159,18 +217,33 @@ export async function createWorld(name: string, description: string) {
   return world.id;
 }
 
-export async function createWorldFromBackup(backup: WorkspaceBackup) {
+/** 在工作区过渡队列中根据单世界备份创建并激活新世界。 */
+export function createWorldFromBackup(backup: WorkspaceBackup) {
+  return withWorldWorkspaceTransition(() => createWorldFromBackupData(backup));
+}
+/** 从备份恢复数据创建新世界工作区并处理失败回滚清理。 */
+async function createWorldFromBackupData(backup: WorkspaceBackup) {
   await hydrateWorkspaceStores();
   await saveActiveWorld();
   const profile = backup.data.world;
   const world = record(id("world"), profile.name.trim(), profile.description.trim());
-  await restoreStoredWorkspace(backup, world.id, { mergePortableManuscripts: true });
-  useWorldRegistryStore.getState().upsert(world);
-  useWorldRegistryStore.getState().setActive(world.id);
-  await saveWorldWorkspace(world.id, await createWorkspaceSnapshot());
-  return world.id;
+  const recovery = await captureWorkspaceRecovery();
+  try {
+    await restoreStoredWorkspace(backup, world.id, { mergePortableManuscripts: true });
+    await saveWorldWorkspace(world.id, await createWorkspaceSnapshot());
+    await flushWorkspacePersistence();
+    const worlds = [...useWorldRegistryStore.getState().worlds, world];
+    await stageWorldRegistry(worlds, world.id);
+    useWorldRegistryStore.getState().replace(worlds, world.id);
+    return world.id;
+  } catch (error) {
+    await recovery();
+    await deleteWorldWorkspace(world.id).catch(() => undefined);
+    throw error;
+  }
 }
 
+/** 复制指定世界的工作区与记录并追加到注册表。 */
 export async function duplicateWorld(worldId: string, copySuffix = "Copy") {
   await saveActiveWorld();
   const source = await loadWorldWorkspace(worldId);
@@ -181,34 +254,61 @@ export async function duplicateWorld(worldId: string, copySuffix = "Copy") {
   workspace.exportedAt = new Date().toISOString();
   workspace.data.world = { name: copy.name, description: copy.description, createdAt: copy.createdAt, updatedAt: copy.updatedAt };
   await saveWorldWorkspace(copy.id, remapWorkspaceBackupWorld(workspace, copy.id));
-  useWorldRegistryStore.getState().upsert(copy);
+  const registry = useWorldRegistryStore.getState();
+  const worlds = [...registry.worlds, copy];
+  await stageWorldRegistry(worlds, registry.activeWorldId);
+  useWorldRegistryStore.getState().replace(worlds, registry.activeWorldId);
   return copy.id;
 }
 
-export function setWorldArchived(worldId: string, archived: boolean) {
+/** 切换非活跃世界的归档状态并更新注册表。 */
+export async function setWorldArchived(worldId: string, archived: boolean) {
   const registry = useWorldRegistryStore.getState();
   const world = registry.worlds.find((item) => item.id === worldId);
   if (!world || world.id === registry.activeWorldId) return false;
-  registry.upsert({ ...world, archived, updatedAt: new Date().toISOString() });
+  const worlds = registry.worlds.map((item) => item.id === worldId
+    ? { ...item, archived, updatedAt: new Date().toISOString() }
+    : item);
+  await stageWorldRegistry(worlds, registry.activeWorldId);
+  useWorldRegistryStore.getState().replace(worlds, registry.activeWorldId);
   return true;
 }
 
-export async function deleteWorld(worldId: string) {
+/** 在工作区过渡队列中删除指定世界及其关联资源。 */
+export function deleteWorld(worldId: string) {
+  return withWorldWorkspaceTransition(() => deleteWorldData(worldId));
+}
+/** 删除世界工作区，若为活跃世界则自动切换并清理未被引用的资源文件。 */
+async function deleteWorldData(worldId: string) {
+  await hydrateWorkspaceStores();
   const registry = useWorldRegistryStore.getState();
+  if (!registry.worlds.some((world) => world.id === worldId)) return false;
   const deletedWorkspace = await loadWorldWorkspace(worldId);
-  if (worldId === registry.activeWorldId) {
-    const target = registry.worlds.find((world) => world.id !== worldId);
-    if (target) {
-      const backup = await loadWorldWorkspace(target.id);
-      if (!backup) return false;
-      await restoreStoredWorkspace(backup, target.id);
-      registry.setActive(target.id);
-    } else {
-      registry.setActive("");
+  const recovery = await captureWorkspaceRecovery();
+  let nextActiveId = registry.activeWorldId;
+  try {
+    if (worldId === registry.activeWorldId) {
+      const target = registry.worlds.find((world) => world.id !== worldId && !world.archived)
+        ?? registry.worlds.find((world) => world.id !== worldId);
+      if (target) {
+        const backup = await loadWorldWorkspace(target.id);
+        if (!backup) return false;
+        await restoreStoredWorkspace(backup, target.id);
+        nextActiveId = target.id;
+      } else {
+        nextActiveId = "";
+      }
     }
+    await flushWorkspacePersistence();
+    const worlds = useWorldRegistryStore.getState().worlds.filter((world) => world.id !== worldId);
+    await stageWorldRegistry(worlds, nextActiveId);
+    useWorldRegistryStore.getState().replace(worlds, nextActiveId);
+    await deleteWorldWorkspace(worldId);
+  } catch (error) {
+    if (deletedWorkspace) await saveWorldWorkspace(worldId, deletedWorkspace).catch(() => undefined);
+    await recovery();
+    throw error;
   }
-  registry.remove(worldId);
-  await deleteWorldWorkspace(worldId);
   if (deletedWorkspace) {
     for (const asset of deletedWorkspace.data.assetLibrary.items) {
       if (!await isAssetReferencedByStoredWorld(asset.id)) await removeAssetFile(asset.id);

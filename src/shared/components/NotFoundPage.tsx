@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { useI18n } from "../i18n";
 import { MotionPage } from "./MotionPage";
 
+/** 404 未找到页面，提供返回手稿工作区和浏览条目归档的导航入口。 */
 export function NotFoundPage() {
   const { t } = useI18n();
 

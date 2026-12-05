@@ -8,6 +8,9 @@ import { useTimelineStore } from "../timeline/stores/useTimelineStore";
 import { useManuscriptStore } from "../manuscript/stores/useManuscriptStore";
 import { useWorldRegistryStore } from "./stores/useWorldRegistryStore";
 import { useWorldStore } from "./stores/useWorldStore";
+import { waitForEntryStateWrites } from "../entries/stores/normalizedEntryStateStorage";
+import { waitForManuscriptStateWrites } from "../manuscript/stores/normalizedManuscriptStateStorage";
+import { waitForIndexedDbStateWrites } from "../../shared/storage/database";
 
 const stores = [
   useWorldRegistryStore,
@@ -24,7 +27,7 @@ const stores = [
 
 let hydrationPromise: Promise<void> | null = null;
 
-/** Ensures every async persisted store is ready before workspace operations. */
+/** 确保所有异步持久化 Store 在工作区操作前完成水合加载。 */
 export function hydrateWorkspaceStores() {
   if (!hydrationPromise) {
     hydrationPromise = Promise.all(
@@ -34,4 +37,10 @@ export function hydrateWorkspaceStores() {
     ).then(() => undefined);
   }
   return hydrationPromise;
+}
+
+/** 在暴露新活跃世界 ID 前等待工作区恢复启动的所有写入操作完成。 */
+export async function flushWorkspacePersistence() {
+  await Promise.all([waitForEntryStateWrites(), waitForManuscriptStateWrites()]);
+  await waitForIndexedDbStateWrites();
 }

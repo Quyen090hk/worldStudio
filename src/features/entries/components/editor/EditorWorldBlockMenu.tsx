@@ -20,11 +20,13 @@ const translationSuffix: Record<WorldBlockKind, string> = {
   culture: "Culture",
 };
 
+/** 光标位于世界观块内时显示的浮动操作菜单，支持切换类型、上下移动、复制与删除 */
 export function EditorWorldBlockMenu({ editor }: { editor: Editor }) {
   const { t } = useI18n();
   const [activeBlock, setActiveBlock] = useState<ActiveWorldBlock | null>(() => findActiveWorldBlock(editor));
 
   useEffect(() => {
+    /** 同步刷新当前激活的世界观块信息及其相邻节点状态 */
     const refresh = () => setActiveBlock(findActiveWorldBlock(editor));
     refresh();
     editor.on("selectionUpdate", refresh);
@@ -35,8 +37,10 @@ export function EditorWorldBlockMenu({ editor }: { editor: Editor }) {
     };
   }, [editor]);
 
+  /** 获取指定世界观块类型的国际化显示名称 */
   const labelFor = (value: WorldBlockKind) => t(`editor.world${translationSuffix[value]}`);
 
+  /** 更新当前世界观块的类型与本地化标签属性 */
   function changeKind(next: WorldBlockKind) {
     setActiveBlock((current) => current ? { ...current, kind: next } : current);
     editor.chain().focus().updateAttributes("worldBlock", { kind: next, label: labelFor(next) }).run();

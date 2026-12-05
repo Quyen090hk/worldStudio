@@ -19,6 +19,7 @@ vi.mock("./workspaceStorage", () => ({
 }));
 
 import {
+  getStoredWorldResourceIds,
   isAssetReferencedByStoredWorld,
   isMapImageReferencedByStoredWorld,
 } from "./worldResourceReferences";
@@ -37,6 +38,16 @@ describe("world resource references", () => {
   it("finds resources retained by another world while excluding the active one", async () => {
     await expect(isAssetReferencedByStoredWorld("asset-shared", "world-a")).resolves.toBe(true);
     await expect(isMapImageReferencedByStoredWorld("map-shared", "world-a")).resolves.toBe(true);
+  });
+
+  it("collects the IDs that a restore must preserve for other worlds", async () => {
+    mocks.workspaces.set("world-a", {
+      data: { assetLibrary: { items: [{ id: "asset-only-a" }] }, atlas: { maps: [{ id: "map-only-a" }] } },
+    });
+    await expect(getStoredWorldResourceIds("world-a")).resolves.toEqual({
+      assetIds: new Set(["asset-shared"]),
+      mapIds: new Set(["map-shared"]),
+    });
   });
 
   it("allows cleanup after the final stored reference disappears", async () => {

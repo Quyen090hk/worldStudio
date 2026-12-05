@@ -1,8 +1,7 @@
 import { motion } from "motion/react";
-import { Moon, Plus, Sparkles, Sun } from "lucide-react";
+import { Moon, Plus, Sun } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { pressTap } from "../motion/presets";
 import { useTheme } from "../theme/ThemeContext";
 import { useEntryStore } from "../../features/entries/stores/useEntryStore";
 import { WorldSwitcher } from "../../features/world/components/WorldSwitcher";
@@ -10,7 +9,10 @@ import { useI18n } from "../i18n";
 import { GlobalSearch } from "./GlobalSearch";
 import { ModuleSwitcher } from "./ModuleSwitcher";
 import { LanguageMenu } from "./LanguageMenu";
+import { WorkspaceNavigation } from "./WorkspaceNavigation";
+import { StudioMark } from "./StudioMark";
 
+/** 顶部全局导航栏，包含品牌标识、世界切换器、全局搜索、主题/语言切换及新建条目按钮。 */
 export function Topbar() {
   const openCreateEntry = useEntryStore((state) => state.openCreateEntry);
   const { theme, setTheme } = useTheme();
@@ -18,14 +20,15 @@ export function Topbar() {
   const ThemeIcon = theme === "dark" ? Moon : Sun;
 
   return (
-    <header className="sticky top-0 z-[45] border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_86%,transparent)] px-2 py-2.5 backdrop-blur-2xl sm:px-4 lg:px-8">
+    <header className="ws-topbar sticky top-0 z-[45] border-b border-[var(--border)] px-2 pt-2.5 pb-2.5 sm:px-4 lg:px-8 lg:pb-0">
       <div className="mx-auto flex w-full max-w-[94rem] items-center gap-1.5 sm:gap-3 lg:gap-5">
-        <Link to="/manuscript" className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--accent)] md:flex" aria-label="World Studio">
-          <Sparkles size={19} strokeWidth={1.65} />
+        <Link to="/manuscript" className="ws-brand-link hidden shrink-0 items-center gap-2.5 md:flex" aria-label="World Studio">
+          <span className="ws-brand-mark flex h-9 w-9 items-center justify-center rounded-[var(--radius-control)] text-[var(--accent)]"><StudioMark /></span>
+          <span className="hidden xl:inline">World Studio</span>
         </Link>
         <WorldSwitcher />
-        <span className="hidden text-[var(--border-strong)] md:inline">/</span>
-        <ModuleSwitcher />
+        <span className="hidden text-[var(--border-strong)] md:inline lg:hidden">/</span>
+        <div className="lg:hidden"><ModuleSwitcher /></div>
 
         <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:gap-3">
           <div className="min-w-0 flex-1 sm:flex sm:justify-end">
@@ -34,9 +37,8 @@ export function Topbar() {
 
           <motion.button
             type="button"
-            whileTap={pressTap}
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-raised)] hover:text-[var(--text)] sm:flex"
+            className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-transparent text-[var(--text-muted)] transition-colors hover:border-[var(--border)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)] sm:flex"
             aria-label={
               theme === "dark"
                 ? t("theme.switchToLight")
@@ -65,7 +67,6 @@ export function Topbar() {
 
           <motion.button
             type="button"
-            whileTap={pressTap}
             onClick={openCreateEntry}
             className="ws-button-primary flex h-10 w-10 shrink-0 items-center justify-center gap-2 rounded-full text-sm font-semibold sm:h-11 sm:w-auto sm:px-4"
             aria-label={t("topbar.newEntry")}
@@ -76,6 +77,7 @@ export function Topbar() {
           </motion.button>
         </div>
       </div>
+      <div className="mx-auto hidden w-full max-w-[94rem] lg:block"><WorkspaceNavigation /></div>
     </header>
   );
 }

@@ -1,17 +1,20 @@
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ArrowRight,
   BookOpen,
   Boxes,
   CornerDownLeft,
-  GitBranch,
   Feather,
+  GitBranch,
   Images,
+  Languages,
   LibraryBig,
   Map,
   MapPin,
   Plus,
   Search,
   Settings,
+  SunMoon,
   Timer,
   type LucideIcon,
 } from "lucide-react";
@@ -26,24 +29,29 @@ import {
 import { useNavigate } from "react-router-dom";
 
 import { useEntryStore } from "../../features/entries/stores/useEntryStore";
+import { useManuscriptStore } from "../../features/manuscript/stores/useManuscriptStore";
 import { useMapStore } from "../../features/map/stores/useMapStore";
 import { useTimelineStore } from "../../features/timeline/stores/useTimelineStore";
 import { useAssetStore } from "../../features/assets/stores/useAssetStore";
 import type { EntryType } from "../../features/entries/types";
 import { useI18n } from "../i18n";
+import { popoverMotion } from "../motion/presets";
 import { getEntrySearchExcerpt, searchEntries } from "../search/searchEntries";
+import { useTheme } from "../theme/ThemeContext";
+import { hasOpenModal } from "./modalFocus";
 
 type SearchItem = {
   id: string;
   path: string;
   title: string;
   description: string;
-  kind: "page" | "entry" | "marker" | "timeline" | "asset" | "action";
+  kind: "page" | "entry" | "marker" | "timeline" | "asset" | "manuscript" | "action";
   group: "quick" | "recent" | "content" | "pages";
   icon?: LucideIcon;
   entryType?: EntryType;
 };
 
+/** 高亮文本中与搜索关键词匹配的片段。 */
 function HighlightedText({ text, query }: { text: string; query: string }) {
   const tokens = query.trim().split(/\s+/).filter(Boolean);
   if (!tokens.length) return text;
@@ -117,11 +125,16 @@ const destinations: Array<{
   },
 ];
 
+/** 全局搜索与快捷命令面板组件，支持 Cmd/Ctrl+K 呼出及跨模块结果检索。 */
 export function GlobalSearch() {
-  const { t } = useI18n();
+  const { locale, setLocale, t } = useI18n();
+  const { theme, setTheme } = useTheme();
+  const reduceMotion = useReducedMotion();
   const navigate = useNavigate();
   const entries = useEntryStore((state) => state.entries);
   const openCreateEntry = useEntryStore((state) => state.openCreateEntry);
+  const manuscripts = useManuscriptStore((state) => state.manuscripts);
+  const manuscriptNodes = useManuscriptStore((state) => state.nodes);
   const markers = useMapStore((state) => state.markers);
   const timelineItems = useTimelineStore((state) => state.items);
   const assets = useAssetStore((state) => state.assets);
@@ -130,7 +143,10 @@ export function GlobalSearch() {
   const [activeIndex, setActiveIndex] = useState(0);
   const [entryType, setEntryType] = useState<EntryType | "all">("all");
   const [recentQueries, setRecentQueries] = useState<string[]>(() => {
-    try { return JSON.parse(localStorage.getItem("world-studio.recent-searches") ?? "[]") as string[]; }
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem("world-studio.recent-searches") ?? "[]");
+      return Array.isArray(stored) ? stored.filter((value): value is string => typeof value === "string").slice(0, 5) : [];
+    }
     catch { return []; }
   });
   const rootRef = useRef<HTMLDivElement>(null);
@@ -139,6 +155,11 @@ export function GlobalSearch() {
 
   const items = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase();
+    const quickActions: SearchItem[] = [
+      { id: "action:new-entry", path: "", title: t("search.createEntry"), description: t("search.createEntryHelp"), kind: "action", group: "quick", icon: Plus },
+      { id: "action:toggle-theme", path: "", title: t("search.toggleTheme"), description: theme === "dark" ? t("theme.switchToLight") : t("theme.switchToDark"), kind: "action", group: "quick", icon: SunMoon },
+      { id: "action:toggle-locale", path: "", title: t("search.toggleLanguage"), description: locale === "zh-CN" ? "English" : "简体中文", kind: "action", group: "quick", icon: Languages },
+    ];
     const pageItems: SearchItem[] = destinations
       .map((destination) => ({
         id: `page:${destination.path}`,
@@ -169,7 +190,7 @@ export function GlobalSearch() {
           group: "recent",
           entryType: entry.type,
         }));
-      return [{ id: "action:new-entry", path: "", title: t("search.createEntry"), description: t("search.createEntryHelp"), kind: "action", group: "quick", icon: Plus }, ...recentItems] satisfies SearchItem[];
+      return [...quickActions, ...recentItems] satisfies SearchItem[];
     }
 
     const searchableEntries = entryType === "all" ? entries : entries.filter((entry) => entry.type === entryType);
@@ -187,33 +208,50 @@ export function GlobalSearch() {
       entryType: entry.type,
     }));
 
+    const manuscriptsById = new globalThis.Map(manuscripts.map((item) => [item.id, item.title]));
+    const manuscriptItems: SearchItem[] = manuscriptNodes
+      .filter((node) => `${node.title} ${node.synopsis} ${node.content}`.toLocaleLowerCase().includes(normalizedQuery))
+      .slice(0, 4)
+      .map((node) => ({
+        id: `manuscript:${node.id}`,
+        path: `/manuscript?node=${encodeURIComponent(node.id)}`,
+        title: node.title,
+        description: `${t("search.manuscriptSection")} · ${manuscriptsById.get(node.manuscriptId) ?? ""}`,
+        kind: "manuscript",
+        group: "content",
+        icon: LibraryBig,
+      }));
     const markerItems: SearchItem[] = markers
       .filter((marker) => `${marker.title} ${marker.description} ${marker.category}`.toLocaleLowerCase().includes(normalizedQuery))
       .slice(0, 4)
-      .map((marker) => ({ id: `marker:${marker.id}`, path: `/map?map=${marker.mapId}&marker=${marker.id}`, title: marker.title, description: marker.description || t("search.mapMarker"), kind: "marker", group: "content", icon: MapPin }));
+      .map((marker) => ({ id: `marker:${marker.id}`, path: `/map?map=${encodeURIComponent(marker.mapId)}&marker=${encodeURIComponent(marker.id)}`, title: marker.title, description: marker.description || t("search.mapMarker"), kind: "marker", group: "content", icon: MapPin }));
     const timelineResults: SearchItem[] = timelineItems
-      .filter((item) => `${item.description} ${item.category ?? ""} ${item.startYear}`.toLocaleLowerCase().includes(normalizedQuery))
+      .filter((item) => `${item.title} ${item.description} ${item.category ?? ""} ${item.startYear}`.toLocaleLowerCase().includes(normalizedQuery))
       .slice(0, 4)
-      .map((item) => ({ id: `timeline:${item.id}`, path: item.entryId ? `/timeline?entry=${item.entryId}` : "/timeline", title: item.title || item.description || t("nav.timeline"), description: `${item.startYear}${item.endYear === null ? "" : `–${item.endYear}`}`, kind: "timeline", group: "content", icon: Timer }));
+      .map((item) => ({ id: `timeline:${item.id}`, path: `/timeline?item=${encodeURIComponent(item.id)}`, title: item.title || item.description || t("nav.timeline"), description: `${item.startYear}${item.endYear === null ? "" : `–${item.endYear}`}`, kind: "timeline", group: "content", icon: Timer }));
     const assetItems: SearchItem[] = assets
       .filter((asset) => `${asset.name} ${asset.tags.join(" ")} ${asset.kind}`.toLocaleLowerCase().includes(normalizedQuery))
       .slice(0, 4)
-      .map((asset) => ({ id: `asset:${asset.id}`, path: "/assets", title: asset.name, description: asset.tags.length ? asset.tags.map((tag) => `#${tag}`).join(" ") : t("nav.assets"), kind: "asset", group: "content", icon: Images }));
+      .map((asset) => ({ id: `asset:${asset.id}`, path: `/assets?asset=${encodeURIComponent(asset.id)}`, title: asset.name, description: asset.tags.length ? asset.tags.map((tag) => `#${tag}`).join(" ") : t("nav.assets"), kind: "asset", group: "content", icon: Images }));
+    const matchingCommands = quickActions.filter((item) => `${item.title} ${item.description}`.toLocaleLowerCase().includes(normalizedQuery));
 
-    return [...entryItems, ...markerItems, ...timelineResults, ...assetItems, ...pageItems].slice(0, 16);
-  }, [assets, entries, entryType, markers, query, t, timelineItems]);
+    return [...entryItems, ...manuscriptItems, ...markerItems, ...timelineResults, ...assetItems, ...pageItems, ...matchingCommands].slice(0, 16);
+  }, [assets, entries, entryType, locale, manuscriptNodes, manuscripts, markers, query, t, theme, timelineItems]);
 
   const selectedIndex = items.length
     ? Math.min(activeIndex, items.length - 1)
     : 0;
 
   useEffect(() => {
+    /** 响应全局 Cmd/Ctrl+K 快捷键并重置搜索框状态。 */
     function handleShortcut(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        if (hasOpenModal()) return;
         setOpen(true);
         setQuery("");
         setActiveIndex(0);
+        setEntryType("all");
       }
     }
 
@@ -224,6 +262,7 @@ export function GlobalSearch() {
   useEffect(() => {
     if (!open) return;
     inputRef.current?.focus();
+    /** 在点击搜索组件外部区域时关闭下拉面板。 */
     function handleOutsidePointer(event: PointerEvent) {
       if (!rootRef.current?.contains(event.target as Node))
         closeSearch({ restoreFocus: false });
@@ -239,31 +278,39 @@ export function GlobalSearch() {
       ?.scrollIntoView({ block: "nearest" });
   }, [items, listId, open, selectedIndex]);
 
+  /** 打开全局搜索下拉面板并初始化高亮索引。 */
   function openSearch() {
     if (!open) setActiveIndex(0);
     setOpen(true);
   }
 
+  /** 关闭全局搜索下拉面板，并按需恢复输入框焦点。 */
   function closeSearch({ restoreFocus = true } = {}) {
+    // Focus first: its onFocus opens the menu, so closing must be the last update.
+    if (restoreFocus) inputRef.current?.focus();
     setOpen(false);
-    if (restoreFocus) window.setTimeout(() => inputRef.current?.focus(), 0);
   }
 
+  /** 执行选中的搜索结果或快捷命令，并记录最近搜索词。 */
   function selectItem(item: SearchItem) {
     const normalizedQuery = query.trim();
     if (normalizedQuery) {
       const next = [normalizedQuery, ...recentQueries.filter((value) => value !== normalizedQuery)].slice(0, 5);
       setRecentQueries(next);
-      localStorage.setItem("world-studio.recent-searches", JSON.stringify(next));
+      try { localStorage.setItem("world-studio.recent-searches", JSON.stringify(next)); }
+      catch { /* Optional search history must not prevent navigation. */ }
     }
     closeSearch({ restoreFocus: false });
     if (item.kind === "action") {
-      openCreateEntry();
+      if (item.id === "action:toggle-theme") setTheme(theme === "dark" ? "light" : "dark");
+      else if (item.id === "action:toggle-locale") setLocale(locale === "zh-CN" ? "en-US" : "zh-CN");
+      else openCreateEntry();
       return;
     }
     navigate(item.path);
   }
 
+  /** 处理搜索容器内的上下导航、回车确认与 Escape 关闭按键。 */
   function handleDialogKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -293,7 +340,7 @@ export function GlobalSearch() {
       onKeyDown={handleDialogKeyDown}
       className="relative w-full max-w-sm"
     >
-      <div className="ws-input flex h-10 min-w-0 items-center gap-2 rounded-full px-3 text-[var(--text-muted)] sm:h-11 sm:gap-3 sm:px-4">
+      <div className="ws-input flex h-10 min-w-0 items-center gap-2 rounded-[var(--radius-control)] border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-[var(--text-muted)] sm:h-11 sm:gap-3 sm:px-4">
         <Search size={17} strokeWidth={1.7} className="shrink-0" />
         <input
           ref={inputRef}
@@ -318,11 +365,18 @@ export function GlobalSearch() {
           }
           className="min-w-0 flex-1 border-0 bg-transparent text-sm text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]"
         />
-        <span className="ws-kbd hidden shrink-0 rounded-md px-1.5 py-0.5 lg:inline">⌘K</span>
+        <span className="ws-kbd hidden shrink-0 rounded-md px-1.5 py-0.5 lg:inline">{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</span>
       </div>
 
+      <AnimatePresence>
       {open ? (
-        <div className="ws-popover-enter fixed left-4 right-4 top-[4.5rem] z-50 origin-top-right sm:absolute sm:left-auto sm:right-0 sm:top-[calc(100%+.4rem)] sm:w-[min(34rem,calc(100vw-2rem))]">
+        <motion.div
+          initial={reduceMotion ? false : popoverMotion.initial}
+          animate={popoverMotion.animate}
+          exit={reduceMotion ? undefined : popoverMotion.exit}
+          transition={reduceMotion ? { duration: 0 } : popoverMotion.transition}
+          className="fixed left-4 right-4 top-[4.5rem] z-50 origin-top-right sm:absolute sm:left-auto sm:right-0 sm:top-[calc(100%+.4rem)] sm:w-[min(34rem,calc(100vw-2rem))]"
+        >
           <div
             role="search"
             aria-labelledby={`${listId}-title`}
@@ -420,8 +474,9 @@ export function GlobalSearch() {
               </span>
             </div>
           </div>
-        </div>
+        </motion.div>
       ) : null}
+      </AnimatePresence>
     </div>
   );
 }

@@ -12,6 +12,7 @@ type RelationshipStore = {
   deleteRelationshipsForEntry: (entryId: string) => void;
 };
 
+/** 生成关系记录的唯一标识符。 */
 function createId() {
   return typeof crypto !== "undefined" && crypto.randomUUID
     ? `relationship-${crypto.randomUUID()}`

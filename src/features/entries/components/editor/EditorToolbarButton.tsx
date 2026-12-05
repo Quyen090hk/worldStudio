@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+/** 富文本工具栏通用图标按钮组件，统一激活态、禁用态与无障碍属性 */
 export function EditorToolbarButton({
   active,
   disabled,

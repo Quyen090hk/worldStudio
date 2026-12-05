@@ -7,6 +7,7 @@ import { useWorldRegistryStore } from "../stores/useWorldRegistryStore";
 import { useWorldStore } from "../stores/useWorldStore";
 import { createWorld, initializeWorldRegistry, saveActiveWorld, switchWorld } from "../worldWorkspace";
 
+/** 顶部栏世界切换下拉菜单组件，支持搜索、切换、新建与重命名当前世界。 */
 export function WorldSwitcher() {
   const { t } = useI18n();
   const dialog = useSoftDialog();
@@ -31,9 +32,11 @@ export function WorldSwitcher() {
       const search = menuRef.current?.querySelector<HTMLInputElement>('input[type="search"]');
       (search ?? menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus();
     });
+    /** 点击组件外部区域时关闭下拉菜单。 */
     const close = (event: MouseEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
+    /** 按下 Escape 键时关闭菜单并将焦点还原到触发按钮。 */
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setOpen(false);
@@ -49,6 +52,7 @@ export function WorldSwitcher() {
     };
   }, [open]);
 
+  /** 处理下拉菜单内的上下方向键焦点导航。 */
   function handleMenuKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? []);
@@ -61,6 +65,7 @@ export function WorldSwitcher() {
     items[nextIndex]?.focus();
   }
 
+  /** 切换到选中的目标世界并关闭菜单。 */
   async function change(id: string) {
     if (id === activeWorldId) {
       setOpen(false);
@@ -78,6 +83,7 @@ export function WorldSwitcher() {
     }
   }
 
+  /** 通过弹窗输入名称与描述来创建新世界。 */
   async function add() {
     const name = await dialog.prompt({ message: t("worlds.namePrompt"), confirmLabel: t("common.create") });
     if (!name?.trim()) return;
@@ -95,6 +101,7 @@ export function WorldSwitcher() {
     }
   }
 
+  /** 弹窗重命名当前活跃世界并保存。 */
   async function renameActiveWorld() {
     if (!active) return;
     const name = await dialog.prompt({
@@ -104,10 +111,17 @@ export function WorldSwitcher() {
       confirmLabel: t("common.rename"),
     });
     if (!name?.trim() || name.trim() === activeName) return;
-    useWorldStore.getState().updateProfile(name.trim(), profile.description);
-    useWorldRegistryStore.getState().upsert({ ...active, name: name.trim(), updatedAt: new Date().toISOString() });
-    await saveActiveWorld();
-    setOpen(false);
+    setBusy(true);
+    setError("");
+    try {
+      useWorldStore.getState().updateProfile(name.trim(), profile.description);
+      await saveActiveWorld();
+      setOpen(false);
+    } catch {
+      setError(t("worlds.actionFailed"));
+    } finally {
+      setBusy(false);
+    }
   }
 
   const active = worlds.find((world) => world.id === activeWorldId);

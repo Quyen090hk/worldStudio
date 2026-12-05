@@ -1,10 +1,10 @@
 import { Languages } from "lucide-react";
 import { motion } from "motion/react";
 
-import { pressTap } from "../motion/presets";
 import { useI18n } from "../i18n";
 
 /**
+ * 双语快速切换按钮。保留组件名以便后续引入第三种语言时恢复为下拉菜单。
  * Two-language quick toggle. The public component name stays stable so this
  * can return to a menu when a third locale is introduced.
  */
@@ -17,9 +17,8 @@ export function LanguageMenu({ compact = false }: { compact?: boolean }) {
   return (
     <motion.button
       type="button"
-      whileTap={pressTap}
       onClick={() => setLocale(nextLocale)}
-      className={`flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] font-semibold text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-raised)] hover:text-[var(--text)] ${compact ? "h-10 w-10 shrink-0 justify-center text-xs" : "h-10 w-full gap-3 px-3 text-sm"}`}
+      className={`flex items-center rounded-[var(--radius-control)] border font-semibold text-[var(--text-muted)] transition-colors hover:border-[var(--border)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)] ${compact ? "h-10 w-10 shrink-0 justify-center border-transparent text-xs" : "h-10 w-full gap-3 border-[var(--border)] px-3 text-sm"}`}
       aria-label={`${t("topbar.language")}: ${currentLabel}`}
       title={`${t("topbar.language")}: ${currentLabel}`}
     >

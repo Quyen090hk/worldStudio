@@ -15,6 +15,7 @@ import type {
   CanvasViewport,
 } from "../canvas/types";
 import type { Entry, EntryRevision, EntryType } from "../entries/types";
+import { isHolographicCard, removeCardAsset } from "../entries/holographicCard";
 import { useEntryStore } from "../entries/stores/useEntryStore";
 import type {
   EntryRelationship,
@@ -56,6 +57,11 @@ import { useTimelineStore } from "../timeline/stores/useTimelineStore";
 import { useWorldStore } from "../world/stores/useWorldStore";
 import { useManuscriptStore } from "../manuscript/stores/useManuscriptStore";
 import type { Manuscript, ManuscriptNode } from "../manuscript/types";
+import { countManuscriptWords } from "../manuscript/manuscriptWordCount";
+import { isCreativeRun, isSelectionRun, separateCreativeRuns, type CreativeRun } from "../manuscript/creativeRun";
+import { getStoredWorldResourceIds } from "../world/worldResourceReferences";
+import { useWorldRegistryStore } from "../world/stores/useWorldRegistryStore";
+import { isolateWorkspaceResources } from "./workspaceResourceIsolation";
 import type { WorldProfile } from "../world/types";
 import {
   MAX_WORLD_DESCRIPTION_LENGTH,
@@ -65,7 +71,7 @@ import {
 } from "../world/worldModel";
 
 export const WORKSPACE_BACKUP_FORMAT = "world-studio-backup";
-export const WORKSPACE_BACKUP_VERSION = 6;
+export const WORKSPACE_BACKUP_VERSION = 7;
 export const MAX_BACKUP_FILE_BYTES = 250 * 1024 * 1024;
 const MAX_MAP_IMAGE_BYTES = 15 * 1024 * 1024;
 
@@ -158,12 +164,20 @@ const MANUSCRIPT_STATUSES = ["planning", "drafting", "revising", "complete"];
 const MANUSCRIPT_NODE_KINDS = ["volume", "chapter", "scene"];
 const MANUSCRIPT_NODE_STATUSES = ["idea", "outline", "draft", "revised", "final"];
 
+/** 校验值是否为合法的手稿对象。 */
 function isManuscript(value: unknown): value is Manuscript {
   return isRecord(value) && typeof value.id === "string" && typeof value.worldId === "string" && typeof value.title === "string" && typeof value.synopsis === "string" && MANUSCRIPT_STATUSES.includes(String(value.status)) && (value.targetWordCount === null || (isFiniteNumber(value.targetWordCount) && value.targetWordCount >= 0)) && typeof value.createdAt === "string" && typeof value.updatedAt === "string";
 }
 
+/** 校验值是否为合法的手稿大纲节点对象。 */
 function isManuscriptNode(value: unknown): value is ManuscriptNode {
-  return isRecord(value) && typeof value.id === "string" && typeof value.manuscriptId === "string" && (value.parentId === null || typeof value.parentId === "string") && MANUSCRIPT_NODE_KINDS.includes(String(value.kind)) && typeof value.title === "string" && typeof value.synopsis === "string" && typeof value.content === "string" && isFiniteNumber(value.order) && value.order >= 0 && MANUSCRIPT_NODE_STATUSES.includes(String(value.status)) && (value.povEntryId === null || typeof value.povEntryId === "string") && isStringArray(value.characterEntryIds) && isStringArray(value.locationEntryIds) && isStringArray(value.timelineItemIds) && typeof value.createdAt === "string" && typeof value.updatedAt === "string";
+  if (!isRecord(value)) return false;
+  for (const key of ["creativeRun", "selectionRun"]) {
+    const run = value[key];
+    if (run !== undefined && (!isCreativeRun(run) || run.nodeId !== value.id || run.manuscriptId !== value.manuscriptId || (key === "selectionRun" && !isSelectionRun(run)))) return false;
+  }
+  if (value.selectionRun && isSelectionRun(value.creativeRun as CreativeRun | undefined)) return false;
+  return typeof value.id === "string" && typeof value.manuscriptId === "string" && (value.parentId === null || typeof value.parentId === "string") && MANUSCRIPT_NODE_KINDS.includes(String(value.kind)) && typeof value.title === "string" && typeof value.synopsis === "string" && typeof value.content === "string" && (value.wordCount === undefined || (isFiniteNumber(value.wordCount) && value.wordCount >= 0)) && isFiniteNumber(value.order) && value.order >= 0 && MANUSCRIPT_NODE_STATUSES.includes(String(value.status)) && (value.povEntryId === null || typeof value.povEntryId === "string") && isStringArray(value.characterEntryIds) && isStringArray(value.locationEntryIds) && isStringArray(value.timelineItemIds) && typeof value.createdAt === "string" && typeof value.updatedAt === "string";
 }
 const RELATIONSHIP_DIRECTIONS: RelationshipDirection[] = [
   "directed",
@@ -225,22 +239,27 @@ const CANVAS_CARD_COLORS: CanvasCardColor[] = [
   "rose",
 ];
 
+/** 判断值是否为非数组的普通键值对象。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** 判断值是否为纯字符串数组。 */
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
+/** 判断值是否为有限数值。 */
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+/** 判断值是否为 null 或有限数值。 */
 function isNullableNumber(value: unknown): value is number | null {
   return value === null || isFiniteNumber(value);
 }
 
+/** 校验值是否为合法的词条对象。 */
 function isEntry(value: unknown): value is Entry {
   return (
     isRecord(value) &&
@@ -258,6 +277,7 @@ function isEntry(value: unknown): value is Entry {
   );
 }
 
+/** 校验值是否为合法的词条自定义属性对象。 */
 function isEntryProperty(value: unknown) {
   return (
     isRecord(value) &&
@@ -268,9 +288,11 @@ function isEntryProperty(value: unknown) {
   );
 }
 
+/** 校验值是否为合法的词条媒体配置对象。 */
 function isEntryMedia(value: unknown) {
   if (!isRecord(value)) return false;
   return (
+    (value.holographicCard === undefined || isHolographicCard(value.holographicCard)) &&
     (value.primaryAssetId === undefined || typeof value.primaryAssetId === "string") &&
     (value.bannerAssetId === undefined || typeof value.bannerAssetId === "string") &&
     (value.galleryAssetIds === undefined || isStringArray(value.galleryAssetIds)) &&
@@ -281,6 +303,7 @@ function isEntryMedia(value: unknown) {
   );
 }
 
+/** 校验值是否为合法的词条历史修订记录对象。 */
 function isEntryRevision(value: unknown): value is EntryRevision {
   return (
     isRecord(value) &&
@@ -291,6 +314,7 @@ function isEntryRevision(value: unknown): value is EntryRevision {
   );
 }
 
+/** 校验值是否为合法的世界档案对象。 */
 function isWorldProfile(value: unknown): value is WorldProfile {
   return (
     isRecord(value) &&
@@ -304,6 +328,7 @@ function isWorldProfile(value: unknown): value is WorldProfile {
   );
 }
 
+/** 校验值是否为合法的词条关系对象。 */
 function isRelationship(value: unknown): value is EntryRelationship {
   return (
     isRecord(value) &&
@@ -324,6 +349,7 @@ function isRelationship(value: unknown): value is EntryRelationship {
   );
 }
 
+/** 校验值是否为合法的时间线事件条目对象。 */
 function isTimelineItem(value: unknown): value is TimelineItem {
   return (
     isRecord(value) &&
@@ -342,14 +368,17 @@ function isTimelineItem(value: unknown): value is TimelineItem {
   );
 }
 
+/** 校验值是否为合法的时间线泳道配置对象。 */
 function isTimelineLane(value: unknown): value is TimelineLane {
   return isRecord(value) && typeof value.id === "string" && typeof value.name === "string" && typeof value.color === "string";
 }
 
+/** 校验值是否为合法的世界纪年格式配置对象。 */
 function isWorldYearFormat(value: unknown): value is WorldYearFormat {
   return isRecord(value) && typeof value.beforeSuffix === "string" && typeof value.afterSuffix === "string" && typeof value.zeroLabel === "string";
 }
 
+/** 校验值是否为合法的时间线纪元对象。 */
 function isTimelineEra(value: unknown): value is TimelineEra {
   return (
     isRecord(value) &&
@@ -362,6 +391,7 @@ function isTimelineEra(value: unknown): value is TimelineEra {
   );
 }
 
+/** 校验值是否为合法的时间线视口状态对象。 */
 function isTimelineViewport(value: unknown): value is TimelineViewport {
   return (
     isRecord(value) &&
@@ -371,6 +401,7 @@ function isTimelineViewport(value: unknown): value is TimelineViewport {
   );
 }
 
+/** 校验值是否为合法的世界地图定义对象。 */
 function isWorldMap(value: unknown): value is WorldMap {
   return (
     isRecord(value) &&
@@ -382,6 +413,7 @@ function isWorldMap(value: unknown): value is WorldMap {
   );
 }
 
+/** 校验值是否为合法的地图图层对象。 */
 function isMapLayer(value: unknown): value is MapLayer {
   return (
     isRecord(value) &&
@@ -393,6 +425,7 @@ function isMapLayer(value: unknown): value is MapLayer {
   );
 }
 
+/** 校验值是否为合法的地图标记点对象。 */
 function isMapMarker(value: unknown): value is MapMarker {
   return (
     isRecord(value) &&
@@ -416,6 +449,7 @@ function isMapMarker(value: unknown): value is MapMarker {
   );
 }
 
+/** 校验值是否为合法的地图路径连线对象。 */
 function isMapConnection(value: unknown): value is MapConnection {
   return (
     isRecord(value) &&
@@ -430,6 +464,7 @@ function isMapConnection(value: unknown): value is MapConnection {
   );
 }
 
+/** 校验值是否为合法的备份地图底图 Data URL 记录。 */
 function isMapImage(value: unknown): value is WorkspaceMapImage {
   return (
     isRecord(value) &&
@@ -442,6 +477,7 @@ function isMapImage(value: unknown): value is WorkspaceMapImage {
   );
 }
 
+/** 校验值是否为合法的素材元数据记录对象。 */
 function isAssetRecord(value: unknown): value is AssetRecord {
   return (
     isRecord(value) &&
@@ -458,6 +494,7 @@ function isAssetRecord(value: unknown): value is AssetRecord {
   );
 }
 
+/** 校验值是否为合法的备份素材二进制 Data URL 记录。 */
 function isAssetFile(value: unknown): value is WorkspaceAssetFile {
   return (
     isRecord(value) &&
@@ -468,6 +505,7 @@ function isAssetFile(value: unknown): value is WorkspaceAssetFile {
   );
 }
 
+/** 校验值是否为合法的白板卡片对象。 */
 function isCanvasCard(value: unknown): value is CanvasCard {
   if (
     !isRecord(value) ||
@@ -488,6 +526,7 @@ function isCanvasCard(value: unknown): value is CanvasCard {
   );
 }
 
+/** 校验值是否为合法的白板连线对象。 */
 function isCanvasConnection(value: unknown): value is CanvasConnection {
   return (
     isRecord(value) &&
@@ -498,6 +537,7 @@ function isCanvasConnection(value: unknown): value is CanvasConnection {
   );
 }
 
+/** 校验值是否为合法的白板视口缩放配置对象。 */
 function isCanvasViewport(value: unknown): value is CanvasViewport {
   return (
     isRecord(value) &&
@@ -507,6 +547,7 @@ function isCanvasViewport(value: unknown): value is CanvasViewport {
   );
 }
 
+/** 校验值是否为合法的关系图谱设置对象。 */
 function isGraphSettings(value: unknown): value is GraphSettings {
   return (
     isRecord(value) &&
@@ -530,6 +571,7 @@ function isGraphSettings(value: unknown): value is GraphSettings {
   );
 }
 
+/** 断言对象列表中的所有 ID 非空且互不重复。 */
 function assertUniqueIds(items: Array<{ id: string }>, label: string) {
   const ids = new Set(items.map((item) => item.id));
   if (ids.size !== items.length || items.some((item) => !item.id)) {
@@ -540,6 +582,7 @@ function assertUniqueIds(items: Array<{ id: string }>, label: string) {
   }
 }
 
+/** 校验备份数据中各模块之间的 ID 引用完整性。 */
 function validateReferences(
   data: WorkspaceBackupData,
   allowExternalAssetFiles = false,
@@ -670,6 +713,9 @@ function validateReferences(
   }
 
   const assetIds = new Set(data.assetLibrary.items.map((asset) => asset.id));
+  if (data.entries.some((entry) => entry.media?.holographicCard && Object.values(entry.media.holographicCard.layers).some((id) => !assetIds.has(id)))) {
+    throw new WorkspaceBackupError("invalid-data", "The backup contains orphaned interactive card layers");
+  }
   const fileAssetIds = data.assetLibrary.files.map((file) => file.assetId);
   if (
     new Set(fileAssetIds).size !== fileAssetIds.length ||
@@ -709,7 +755,8 @@ function validateReferences(
   }
 }
 
-function validateWorkspaceBackupObject(value: unknown): WorkspaceBackup {
+/** 校验并迁移任意版本的未知工作区备份对象为最新标准结构。 */
+export function validateWorkspaceBackupObject(value: unknown): WorkspaceBackup {
   if (!isRecord(value) || value.format !== WORKSPACE_BACKUP_FORMAT) {
     throw new WorkspaceBackupError(
       "invalid-format",
@@ -721,6 +768,8 @@ function validateWorkspaceBackupObject(value: unknown): WorkspaceBackup {
     value.version !== 2 &&
     value.version !== 3 &&
     value.version !== 4 &&
+    value.version !== 5 &&
+    value.version !== 6 &&
     value.version !== WORKSPACE_BACKUP_VERSION
   ) {
     throw new WorkspaceBackupError(
@@ -869,6 +918,7 @@ function validateWorkspaceBackupObject(value: unknown): WorkspaceBackup {
   return backup;
 }
 
+/** 解析工作区备份 JSON 字符串并执行完整结构与引用校验。 */
 export function parseWorkspaceBackup(serialized: string) {
   let value: unknown;
   try {
@@ -879,7 +929,7 @@ export function parseWorkspaceBackup(serialized: string) {
   return validateWorkspaceBackupObject(value);
 }
 
-/** Rebinds portable manuscript ownership when a workspace receives a new local world id. */
+/** 重新绑定手稿所属世界归属，使来自其他世界的未采纳 AI 提案失效。 */
 export function remapWorkspaceBackupWorld(backup: WorkspaceBackup, worldId: string): WorkspaceBackup {
   const remapped = structuredClone(backup);
   const manuscriptIds = new Set(remapped.data.manuscripts.items.map((manuscript) => manuscript.id));
@@ -891,6 +941,7 @@ export function remapWorkspaceBackupWorld(backup: WorkspaceBackup, worldId: stri
   return validateWorkspaceBackupObject(remapped);
 }
 
+/** 将二进制 Blob 编码为 Data URL 字符串以便嵌入可移植备份。 */
 function blobToDataUrl(blob: Blob) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -900,6 +951,7 @@ function blobToDataUrl(blob: Blob) {
   });
 }
 
+/** 复制当前关系图谱过滤与物理引擎设置快照。 */
 function snapshotGraphSettings(): GraphSettings {
   const state = useGraphSettingsStore.getState();
   return {
@@ -915,6 +967,7 @@ function snapshotGraphSettings(): GraphSettings {
   };
 }
 
+/** 清理工作区数据中的孤立引用、无效节点与缺失二进制文件的素材记录。 */
 export function sanitizeWorkspaceData(
   data: WorkspaceBackupData,
   options: { preserveExternalAssetFiles?: boolean } = {},
@@ -925,7 +978,7 @@ export function sanitizeWorkspaceData(
   const timelineItems = data.timeline.items.filter((item) => item.entryId === null || entryIds.has(item.entryId));
   const timelineItemIds = new Set(timelineItems.map((item) => item.id));
   const manuscriptIds = new Set(data.manuscripts.items.map((manuscript) => manuscript.id));
-  let manuscriptNodes = data.manuscripts.nodes.filter((node) => manuscriptIds.has(node.manuscriptId));
+  let manuscriptNodes = data.manuscripts.nodes.filter((node) => manuscriptIds.has(node.manuscriptId)).map(separateCreativeRuns);
   for (let previousLength = -1; previousLength !== manuscriptNodes.length;) {
     previousLength = manuscriptNodes.length;
     const nodesById = new Map(manuscriptNodes.map((node) => [node.id, node]));
@@ -938,6 +991,7 @@ export function sanitizeWorkspaceData(
   }
   manuscriptNodes = manuscriptNodes.map((node) => ({
     ...node,
+    wordCount: countManuscriptWords(node.content),
     povEntryId: node.povEntryId && characterIds.has(node.povEntryId) ? node.povEntryId : null,
     characterEntryIds: node.characterEntryIds.filter((id) => characterIds.has(id)),
     locationEntryIds: node.locationEntryIds.filter((id) => locationIds.has(id)),
@@ -973,6 +1027,12 @@ export function sanitizeWorkspaceData(
 
   return {
     ...data,
+    entries: data.entries.map((entry) => {
+      const card = entry.media?.holographicCard;
+      if (!card) return entry;
+      const retained = Object.values(card.layers).filter((id) => !assetIds.has(id)).reduce((current, id) => removeCardAsset(current, id), card as typeof card | undefined);
+      return retained === card ? entry : { ...entry, media: { ...entry.media, holographicCard: retained } };
+    }),
     revisions: data.revisions.filter((revision) => entryIds.has(revision.entryId)),
     relationships: data.relationships.filter(
       (relationship) =>
@@ -1020,6 +1080,7 @@ export function sanitizeWorkspaceData(
   };
 }
 
+/** 采集各 Store 当前状态并按需内联二进制文件组装工作区备份包。 */
 async function createWorkspacePackage(includeBinaryFiles: boolean): Promise<WorkspaceBackup> {
   const entryState = useEntryStore.getState();
   const relationshipState = useRelationshipStore.getState();
@@ -1100,20 +1161,22 @@ async function createWorkspacePackage(includeBinaryFiles: boolean): Promise<Work
   });
 }
 
-/** Full portable backup, including binary files encoded for export. */
+/** 创建包含内联编码二进制资源的完整可移植导出备份。 */
 export function createWorkspaceBackup(): Promise<WorkspaceBackup> {
   return createWorkspacePackage(true);
 }
 
-/** Fast internal snapshot. Binary files remain in IndexedDB and are not copied. */
+/** 创建轻量内部工作区快照，不复制 IndexedDB 中的二进制大文件。 */
 export function createWorkspaceSnapshot(): Promise<WorkspaceBackup> {
   return createWorkspacePackage(false);
 }
 
+/** 将工作区备份对象格式化为带缩进的 JSON 字符串。 */
 export function serializeWorkspaceBackup(backup: WorkspaceBackup) {
   return JSON.stringify(backup, null, 2);
 }
 
+/** 将备份中的地图底图 Data URL 解码为 Blob 并校验格式与大小限制。 */
 async function decodeMapImages(images: WorkspaceMapImage[]) {
   const decoded = new Map<string, Blob>();
   for (const image of images) {
@@ -1130,6 +1193,7 @@ async function decodeMapImages(images: WorkspaceMapImage[]) {
   return decoded;
 }
 
+/** 将备份中的素材 Data URL 解码为 Blob 并校验体积与 MIME 类型一致性。 */
 async function decodeAssetFiles(data: WorkspaceBackupData["assetLibrary"]) {
   const decoded = new Map<string, Blob>();
   const assetsById = new Map(data.items.map((asset) => [asset.id, asset]));
@@ -1155,6 +1219,7 @@ async function decodeAssetFiles(data: WorkspaceBackupData["assetLibrary"]) {
   return decoded;
 }
 
+/** 批量读取当前本地存储中的地图底图 Blob 用于恢复失败时回滚。 */
 async function readCurrentMapImages(mapIds: string[]) {
   const images = new Map<string, Blob>();
   for (const mapId of mapIds) {
@@ -1164,6 +1229,7 @@ async function readCurrentMapImages(mapIds: string[]) {
   return images;
 }
 
+/** 批量读取当前本地存储中的素材二进制 Blob 用于恢复失败时回滚。 */
 async function readCurrentAssetFiles(assetIds: string[]) {
   const files = new Map<string, Blob>();
   for (const assetId of assetIds) {
@@ -1173,22 +1239,27 @@ async function readCurrentAssetFiles(assetIds: string[]) {
   return files;
 }
 
+/** 替换非受保护地图的底图存储内容。 */
 async function replaceMapImages(
   mapIdsToClear: Iterable<string>,
   images: Map<string, Blob>,
+  protectedIds: Set<string>,
 ) {
-  for (const mapId of mapIdsToClear) await removeMapImage(mapId);
-  for (const [mapId, image] of images) await saveMapImage(mapId, image);
+  for (const mapId of mapIdsToClear) if (!protectedIds.has(mapId)) await removeMapImage(mapId);
+  for (const [mapId, image] of images) if (!protectedIds.has(mapId)) await saveMapImage(mapId, image);
 }
 
+/** 替换非受保护素材的二进制文件存储内容。 */
 async function replaceAssetFiles(
   assetIdsToClear: Iterable<string>,
   files: Map<string, Blob>,
+  protectedIds: Set<string>,
 ) {
-  for (const assetId of assetIdsToClear) await removeAssetFile(assetId);
-  for (const [assetId, file] of files) await saveAssetFile(assetId, file);
+  for (const assetId of assetIdsToClear) if (!protectedIds.has(assetId)) await removeAssetFile(assetId);
+  for (const [assetId, file] of files) if (!protectedIds.has(assetId)) await saveAssetFile(assetId, file);
 }
 
+/** 将已校验的工作区数据批量写入各前端 Zustand Store。 */
 function applyWorkspaceData(data: WorkspaceBackupData) {
   useWorldStore.setState({
     profile: {
@@ -1232,17 +1303,25 @@ function applyWorkspaceData(data: WorkspaceBackupData) {
   useGraphSettingsStore.setState(data.graphSettings);
 }
 
-/** Restores an internal world snapshot without rewriting binary object stores. */
+/** 在不重写二进制对象存储的前提下恢复内部世界快照。 */
 export function restoreWorkspaceSnapshot(snapshot: WorkspaceBackup) {
   const normalized = validateWorkspaceBackupObject(snapshot);
   applyWorkspaceData(normalized.data);
 }
 
-export async function restoreWorkspaceBackup(backup: WorkspaceBackup) {
+/** 校验、隔离冲突资源并事务性恢复完整工作区备份，失败时回滚二进制文件与内存状态。 */
+export async function restoreWorkspaceBackup(
+  backup: WorkspaceBackup,
+  options: { targetWorldId?: string; protectOtherWorlds?: boolean; commit?: () => Promise<void>; rollback?: () => Promise<void> } = {},
+) {
   const normalizedBackup = validateWorkspaceBackupObject(backup);
-  const replacementImages = await decodeMapImages(normalizedBackup.data.atlas.images);
+  const protectedResources = options.protectOtherWorlds === false
+    ? { mapIds: new Set<string>(), assetIds: new Set<string>() }
+    : await getStoredWorldResourceIds(options.targetWorldId ?? useWorldRegistryStore.getState().activeWorldId);
+  const preparedBackup = isolateWorkspaceResources(normalizedBackup, protectedResources.mapIds, protectedResources.assetIds);
+  const replacementImages = await decodeMapImages(preparedBackup.data.atlas.images);
   const replacementAssetFiles = await decodeAssetFiles(
-    normalizedBackup.data.assetLibrary,
+    preparedBackup.data.assetLibrary,
   );
 
   const currentMapState = useMapStore.getState();
@@ -1289,26 +1368,28 @@ export async function restoreWorkspaceBackup(backup: WorkspaceBackup) {
   );
   const allMapIds = new Set([
     ...currentMapState.maps.map((map) => map.id),
-    ...normalizedBackup.data.atlas.maps.map((map) => map.id),
+    ...preparedBackup.data.atlas.maps.map((map) => map.id),
   ]);
   const currentAssetFiles = await readCurrentAssetFiles(
     currentAssetState.assets.map((asset) => asset.id),
   );
   const allAssetIds = new Set([
     ...currentAssetState.assets.map((asset) => asset.id),
-    ...normalizedBackup.data.assetLibrary.items.map((asset) => asset.id),
+    ...preparedBackup.data.assetLibrary.items.map((asset) => asset.id),
   ]);
 
   try {
-    await replaceMapImages(allMapIds, replacementImages);
-    await replaceAssetFiles(allAssetIds, replacementAssetFiles);
-    applyWorkspaceData(normalizedBackup.data);
+    await replaceMapImages(allMapIds, replacementImages, protectedResources.mapIds);
+    await replaceAssetFiles(allAssetIds, replacementAssetFiles, protectedResources.assetIds);
+    applyWorkspaceData(preparedBackup.data);
+    await options.commit?.();
   } catch (error) {
     await Promise.allSettled([
-      replaceMapImages(allMapIds, currentImages),
-      replaceAssetFiles(allAssetIds, currentAssetFiles),
+      replaceMapImages(allMapIds, currentImages, protectedResources.mapIds),
+      replaceAssetFiles(allAssetIds, currentAssetFiles, protectedResources.assetIds),
     ]);
     applyWorkspaceData(currentData);
+    if (options.rollback) await options.rollback().catch(() => undefined);
     throw error;
   }
 }

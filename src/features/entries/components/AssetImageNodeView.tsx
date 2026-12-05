@@ -3,6 +3,7 @@ import { ImageOff } from "lucide-react";
 import { useI18n } from "../../../shared/i18n";
 import { useAssetObjectUrl } from "./useAssetObjectUrl";
 
+/** 渲染编辑器内资产图片节点的视图组件，支持加载占位与缺失提示 */
 export function AssetImageNodeView({ node, selected }: NodeViewProps) {
   const { t } = useI18n();
   const assetId = String(node.attrs.assetId ?? "");

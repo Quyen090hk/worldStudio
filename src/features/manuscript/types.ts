@@ -1,3 +1,5 @@
+import type { CreativeRun } from "./creativeRun";
+
 export type ManuscriptStatus = "planning" | "drafting" | "revising" | "complete";
 export type ManuscriptNodeKind = "volume" | "chapter" | "scene";
 export type ManuscriptNodeStatus = "idea" | "outline" | "draft" | "revised" | "final";
@@ -21,6 +23,11 @@ export type ManuscriptNode = {
   title: string;
   synopsis: string;
   content: string;
+  wordCount?: number;
+  /** Full-section proposal and recovery snapshot. */
+  creativeRun?: CreativeRun;
+  /** Selection proposals are stored separately from full-section work. */
+  selectionRun?: CreativeRun;
   order: number;
   status: ManuscriptNodeStatus;
   povEntryId: string | null;

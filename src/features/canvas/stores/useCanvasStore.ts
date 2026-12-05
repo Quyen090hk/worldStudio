@@ -35,6 +35,7 @@ type CanvasStore = {
   clearCanvas: () => void;
 };
 
+/** 生成带指定前缀的画布元素唯一标识符。 */
 function createId(prefix: string) {
   return typeof crypto !== "undefined" && crypto.randomUUID
     ? `${prefix}-${crypto.randomUUID()}`

@@ -18,6 +18,7 @@ export const WorldbuildingBlock = Node.create({
   content: "block+",
   defining: true,
 
+  /** 注册世界观块上下移动与复制的快捷键 */
   addKeyboardShortcuts() {
     return {
       "Alt-Shift-ArrowUp": () => moveActiveWorldBlock(this.editor, -1),
@@ -26,6 +27,7 @@ export const WorldbuildingBlock = Node.create({
     };
   },
 
+  /** 定义世界观块的类型、标签与引导提示属性及 HTML 序列化规则 */
   addAttributes() {
     return {
       kind: {
@@ -50,10 +52,12 @@ export const WorldbuildingBlock = Node.create({
     };
   },
 
+  /** 定义从 HTML 解析世界观块节点的选择器 */
   parseHTML() {
     return [{ tag: "section[data-world-block]" }];
   },
 
+  /** 将世界观块渲染为带属性与内部内容的 section 容器 */
   renderHTML({ HTMLAttributes }) {
     return ["section", HTMLAttributes, 0];
   },

@@ -63,6 +63,7 @@ export const entryTypeMetaMap: Record<EntryType, EntryTypeMeta> = {
   },
 };
 
+/** 根据词条类型获取对应的展示元信息与样式类名。 */
 export function getEntryTypeMeta(type: EntryType) {
   return entryTypeMetaMap[type];
 }

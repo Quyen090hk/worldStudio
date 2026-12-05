@@ -34,6 +34,7 @@ const worldBlockTypes = new Set(["canon", "voice", "sensory", "causality", "myst
 
 const allowedBlockPattern = /<(h[1-3]|p|blockquote|pre|ul|ol|table)([^>]*)>([\s\S]*?)<\/\1>/giu;
 
+/** 转义 HTML 特殊字符，避免文本内容在序列化为 HTML 时破坏结构。 */
 function escapeHtml(value: string) {
   return value
     .replaceAll("&", "&amp;")
@@ -43,6 +44,7 @@ function escapeHtml(value: string) {
     .replaceAll("'", "&#039;");
 }
 
+/** 解码常见 HTML 字符实体为原始字符。 */
 function decodeEntities(value: string) {
   return value
     .replaceAll("&lt;", "<")
@@ -53,21 +55,25 @@ function decodeEntities(value: string) {
     .replaceAll("&amp;", "&");
 }
 
+/** 去除 HTML 标签并解码实体，将 `<br>` 转换为换行符后提取纯文本。 */
 function stripTags(value: string) {
   return decodeEntities(value.replace(/<br\s*\/?>/giu, "\n").replace(/<[^>]+>/gu, ""))
     .replace(/\u00a0/gu, " ")
     .trim();
 }
 
+/** 将非空文本包装为单元素文档文本节点数组，空文本返回 `undefined`。 */
 function textContent(text: string): EntryDocumentNode[] | undefined {
   return text ? [{ type: "text", text }] : undefined;
 }
 
+/** 校验并提取安全超链接地址，仅允许 `http(s)://`、`mailto:`、站内根路径或锚点。 */
 function safeHref(value: string) {
   const href = decodeEntities(value).trim();
   return /^(?:https?:\/\/|mailto:|\/|#)/iu.test(href) ? href : null;
 }
 
+/** 将行内 HTML 片段解析为带标记（加粗、斜体、删除线、代码、链接等）的文档行内节点数组。 */
 function inlineContent(value: string): EntryDocumentNode[] | undefined {
   const nodes: EntryDocumentNode[] = [];
   const marks: Array<{ type: string; attrs?: Record<string, unknown> }> = [];
@@ -119,21 +125,25 @@ function inlineContent(value: string): EntryDocumentNode[] | undefined {
   return nodes.length ? nodes : undefined;
 }
 
+/** 构造包含可选纯文本子节点的段落文档节点。 */
 function paragraphNode(text: string): EntryDocumentNode {
   return { type: "paragraph", content: textContent(text) };
 }
 
+/** 递归提取文档节点及其后代节点中的全部纯文本内容。 */
 function extractNodeText(value: unknown): string {
   if (!value || typeof value !== "object") return "";
   const node = value as EntryDocumentNode;
   return `${typeof node.text === "string" ? node.text : ""}${(node.content ?? []).map(extractNodeText).join("")}`;
 }
 
+/** 遍历文档节点树以统计节点总数、文本长度、最大嵌套深度及是否超出安全限制。 */
 export function measureEntryDocument(value: unknown): EntryDocumentMetrics {
   let nodes = 0;
   let text = 0;
   let depth = 0;
 
+  /** 递归访问节点并累计节点数、字符数和当前深度。 */
   const visit = (item: unknown, currentDepth: number) => {
     if (!item || typeof item !== "object") return;
     const node = item as EntryDocumentNode;
@@ -161,11 +171,13 @@ export function measureEntryDocument(value: unknown): EntryDocumentMetrics {
   };
 }
 
+/** 清洗并修复词条文档 JSON 树，裁剪超限文本/深度并过滤非法节点与链接标记。 */
 export function sanitizeEntryDocument(value: unknown) {
   let repaired = false;
   let nodeCount = 0;
   let textCount = 0;
 
+  /** 校验文本类型并按全局最大字符配额截断，超限时标记已修复。 */
   const cleanText = (value: unknown) => {
     if (typeof value !== "string") { repaired = true; return ""; }
     const remaining = Math.max(0, MAX_ENTRY_DOCUMENT_TEXT - textCount);
@@ -175,12 +187,14 @@ export function sanitizeEntryDocument(value: unknown) {
     return text;
   };
 
+  /** 在行内上下文中清洗子节点列表。 */
   const cleanInline = (items: unknown, depth: number): EntryDocumentNode[] | undefined => {
     if (!Array.isArray(items)) return undefined;
     const result = items.map((item) => cleanNode(item, depth, "inline")).filter((item): item is EntryDocumentNode => Boolean(item));
     return result.length ? result : undefined;
   };
 
+  /** 在块级上下文中清洗并过滤允许的块级节点列表。 */
   const cleanBlocks = (items: unknown, depth: number, allowed = blockNodeTypes): EntryDocumentNode[] => {
     if (!Array.isArray(items)) { repaired = true; return []; }
     return items.map((item) => cleanNode(item, depth, "block")).filter((item): item is EntryDocumentNode => {
@@ -189,6 +203,7 @@ export function sanitizeEntryDocument(value: unknown) {
     });
   };
 
+  /** 按所在上下文（根/块/行内/列表项/表格/行）递归清洗单个文档节点。 */
   const cleanNode = (value: unknown, depth: number, context: "root" | "block" | "inline" | "listItem" | "table" | "row"): EntryDocumentNode | null => {
     if (!value || typeof value !== "object" || depth > MAX_ENTRY_DOCUMENT_DEPTH || nodeCount >= MAX_ENTRY_DOCUMENT_NODES) {
       repaired = true;
@@ -290,7 +305,9 @@ export function sanitizeEntryDocument(value: unknown) {
   return { document, repaired };
 }
 
+/** 递归将已清洗的词条文档节点树渲染为 HTML 字符串。 */
 function documentToHtml(node: EntryDocumentNode): string {
+  /** 递归序列化当前节点的全部子节点为 HTML 片段。 */
   const children = () => (node.content ?? []).map(documentToHtml).join("");
   if (node.type === "doc") return children();
   if (node.type === "text") {
@@ -343,6 +360,7 @@ function documentToHtml(node: EntryDocumentNode): string {
   return `<p>${children()}</p>`;
 }
 
+/** 按空行分段将纯文本转换为标准词条文档节点树。 */
 function plainTextToDocument(value: string): EntryDocumentNode {
   const content = value
     .replace(/\r\n?/gu, "\n")
@@ -353,8 +371,10 @@ function plainTextToDocument(value: string): EntryDocumentNode {
   return { type: "doc", content: content.length ? content : [paragraphNode("")] };
 }
 
+/** 将轻量 Markdown 文本（标题、引用、无序/有序列表、段落）解析为文档节点树。 */
 function markdownToDocument(value: string): EntryDocumentNode {
   const nodes: EntryDocumentNode[] = [];
+  /** 向相邻同类型列表节点追加列表项，或新建列表节点。 */
   const appendListItem = (type: "bulletList" | "orderedList", text: string) => {
     const last = nodes.at(-1);
     const item = { type: "listItem", content: [paragraphNode(text)] };
@@ -389,6 +409,7 @@ function markdownToDocument(value: string): EntryDocumentNode {
   return { type: "doc", content: nodes.length ? nodes : [paragraphNode("")] };
 }
 
+/** 从白名单块级 HTML 标签解析并构建词条文档节点树，若无匹配块则回退为纯文本段落。 */
 function htmlToDocument(value: string): EntryDocumentNode {
   const nodes: EntryDocumentNode[] = [];
   for (const match of value.matchAll(allowedBlockPattern)) {
@@ -429,6 +450,7 @@ function htmlToDocument(value: string): EntryDocumentNode {
   return nodes.length ? { type: "doc", content: nodes } : plainTextToDocument(stripTags(value));
 }
 
+/** 清洗文档节点并序列化为包含 Tiptap JSON 与 HTML 的标准文档信封字符串。 */
 export function createEntryDocument(document: EntryDocumentNode) {
   const sanitized = sanitizeEntryDocument(document).document;
   const envelope: EntryDocumentEnvelope = {
@@ -440,6 +462,7 @@ export function createEntryDocument(document: EntryDocumentNode) {
   return JSON.stringify(envelope);
 }
 
+/** 解析并校验 `tiptap` v1 文档信封字符串，返回清洗后的信封对象或 `null`。 */
 export function parseEntryDocument(value: unknown): EntryDocumentEnvelope | null {
   if (typeof value !== "string") return null;
   try {
@@ -457,19 +480,22 @@ export function parseEntryDocument(value: unknown): EntryDocumentEnvelope | null
   }
 }
 
+/** 将词条正文（文档信封、HTML、Markdown 或纯文本）统一转换为 HTML 字符串。 */
 export function entryContentToHtml(value: unknown): string {
   const envelope = parseEntryDocument(value);
   if (envelope) return envelope.html;
   if (typeof value !== "string") return "";
   const trimmed = value.trim();
-  if (/^&lt;(?:h[1-6]|p|blockquote|ul|ol|pre)[\s&]/iu.test(trimmed)) return decodeEntities(trimmed);
-  return trimmed;
+  if (!trimmed) return "";
+  return parseEntryDocument(importedContentToDocument(trimmed))?.html ?? "";
 }
 
+/** 将词条正文转换为编辑器可直接加载的文档 JSON 节点或回退 HTML 字符串。 */
 export function entryContentToEditorInput(value: string): string | EntryDocumentNode {
   return parseEntryDocument(value)?.document ?? entryContentToHtml(value);
 }
 
+/** 将行内文档节点及标记转换为 Markdown 文本。 */
 function inlineNodeToMarkdown(node: EntryDocumentNode): string {
   if (node.type === "hardBreak") return "  \n";
   if (node.type !== "text") return (node.content ?? []).map(inlineNodeToMarkdown).join("");
@@ -487,8 +513,11 @@ function inlineNodeToMarkdown(node: EntryDocumentNode): string {
   return value;
 }
 
+/** 递归将块级与复合文档节点转换为 Markdown 字符串。 */
 function nodeToMarkdown(node: EntryDocumentNode, depth = 0): string {
+  /** 序列化当前节点所有行内子节点为 Markdown。 */
   const inline = () => (node.content ?? []).map(inlineNodeToMarkdown).join("");
+  /** 序列化当前节点所有块级子节点并用空行连接。 */
   const blocks = () => (node.content ?? []).map((child) => nodeToMarkdown(child, depth)).filter(Boolean).join("\n\n");
   if (node.type === "doc") return blocks();
   if (node.type === "paragraph") return inline();
@@ -508,19 +537,22 @@ function nodeToMarkdown(node: EntryDocumentNode, depth = 0): string {
     }).join("\n");
   }
   if (node.type === "table") {
-    return (node.content ?? []).map((row) => `| ${(row.content ?? []).map((cell) => (cell.content ?? []).map((item) => nodeToMarkdown(item)).join(" ").replaceAll("|", "\\|")).join(" | ")} |`).join("\n");
+    const rows = (node.content ?? []).map((row) => `| ${(row.content ?? []).map((cell) => (cell.content ?? []).map((item) => nodeToMarkdown(item)).join(" ").replaceAll("|", "\\|")).join(" | ")} |`);
+    if (rows.length) rows.splice(1, 0, `| ${(node.content?.[0]?.content ?? []).map(() => "---").join(" | ")} |`);
+    return rows.join("\n");
   }
   if (node.type === "assetImage") return `![${String(node.attrs?.alt ?? "")}](${`world-studio-asset://${String(node.attrs?.assetId ?? "")}`})`;
   return blocks() || inline();
 }
 
-/** Creates a portable, human-readable mirror. The structured JSON remains the lossless source. */
+/** 生成便携、人类可读的 Markdown 导出副本（结构化 JSON 仍为无损数据源）。 */
 export function entryContentToMarkdown(value: unknown) {
   const document = parseEntryDocument(value)?.document;
   if (!document) return stripTags(entryContentToHtml(value));
   return `${nodeToMarkdown(document).trim()}\n`;
 }
 
+/** 将导入的字符串（文档信封、HTML、Markdown 或纯文本）转换为标准词条文档信封 JSON。 */
 export function importedContentToDocument(value: string) {
   const trimmed = value.trim();
   if (!trimmed) return createEntryDocument({ type: "doc", content: [paragraphNode("")] });
@@ -534,6 +566,7 @@ export function importedContentToDocument(value: string) {
   return createEntryDocument(document);
 }
 
+/** 识别剪贴板文本中的结构化 HTML 或 Markdown 语法并解析为文档根节点，非结构化文本返回 `null`。 */
 export function structuredClipboardTextToDocument(value: string): EntryDocumentNode | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -546,6 +579,7 @@ export function structuredClipboardTextToDocument(value: string): EntryDocumentN
   return parseEntryDocument(importedContentToDocument(trimmed))?.document ?? null;
 }
 
+/** 将任意类型的导入正文值（字符串、文档信封或文档对象）规范化为词条文档信封 JSON。 */
 export function importedValueToDocument(value: unknown) {
   if (typeof value === "string") return importedContentToDocument(value);
   if (!value || typeof value !== "object") return importedContentToDocument("");
