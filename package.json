@@ -1,7 +1,7 @@
 {
   "name": "world-studio",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "engines": {
     "node": "^20.19.0 || ^22.13.0 || >=24"
@@ -16,7 +16,8 @@
     "test": "vitest run src",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "desktop:build": "npx --yes @tauri-apps/cli@2 build --bundles nsis"
   },
   "dependencies": {
     "@tiptap/core": "^3.35.1",

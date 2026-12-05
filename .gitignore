@@ -25,3 +25,6 @@ blob-report
 *.njsproj
 *.sln
 *.sw?
+
+# Tauri desktop build outputs
+src-tauri/target
