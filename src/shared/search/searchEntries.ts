@@ -1,6 +1,10 @@
 import type { Entry } from "../../features/entries/types";
 
 const contentTextCache = new WeakMap<Entry, string>();
+const searchIndexCache = new WeakMap<
+  Entry,
+  { title: string; summary: string; tags: string[]; searchable: string }
+>();
 const blockTypes = new Set(["doc", "paragraph", "heading", "blockquote", "listItem", "taskItem", "codeBlock", "tableCell", "tableRow"]);
 
 /** 去除 HTML 标签与常见实体并统一转为小写及单空格，用于搜索匹配归一化。 */
@@ -70,8 +74,10 @@ export function getEntrySearchExcerpt(entry: Entry, query: string, length = 110)
   return `${start > 0 ? "…" : ""}${excerpt}${start + length < body.length ? "…" : ""}`;
 }
 
-/** 计算词条对全部查询词项的匹配相关性得分，任一词项缺失时返回 null。 */
-function scoreEntry(entry: Entry, tokens: string[]) {
+/** 缓存词条归一化后的检索文本与字段，避免在连续按键检索时重复正则清洗全文。 */
+function getEntrySearchIndex(entry: Entry) {
+  const cached = searchIndexCache.get(entry);
+  if (cached) return cached;
   const title = normalize(entry.title);
   const summary = normalize(entry.summary);
   const tags = entry.tags.map(normalize);
@@ -80,6 +86,14 @@ function scoreEntry(entry: Entry, tokens: string[]) {
     .map((property) => `${property.label} ${Array.isArray(property.value) ? property.value.join(" ") : property.value}`)
     .join(" ");
   const searchable = [title, summary, tags.join(" "), properties, content].join(" ");
+  const index = { title, summary, tags, searchable };
+  searchIndexCache.set(entry, index);
+  return index;
+}
+
+/** 计算词条对全部查询词项的匹配相关性得分，任一词项缺失时返回 null。 */
+function scoreEntry(entry: Entry, tokens: string[]) {
+  const { title, summary, tags, searchable } = getEntrySearchIndex(entry);
 
   if (!tokens.every((token) => searchable.includes(token))) return null;
 

@@ -1,129 +1,66 @@
-import type { StateStorage } from "zustand/middleware";
-
 import {
-  deleteRecord,
-  indexedDbStateStorage,
-  readAllRecords,
-  readRecord,
-  STORE_STATE,
-  STORE_MANUSCRIPTS,
+  readRecords,
   STORE_MANUSCRIPT_NODES,
-  writeRecord,
+  STORE_MANUSCRIPTS,
+  STORE_STATE,
+  type BatchOperation,
 } from "../../../shared/storage/database";
+import { createNormalizedPersistStorage } from "../../../shared/storage/normalizedPersistStorage";
 import type { Manuscript, ManuscriptNode } from "../types";
 import { countManuscriptWords } from "../manuscriptWordCount";
-import { isCreativeRun, separateCreativeRuns, type CreativeRun } from "../creativeRun";
+import { isCreativeRun, separateCreativeRuns } from "../creativeRun";
 
-/** 迁移旧版节点字数与独立存储的创作运行记录，并分离全章与划词提案。 */
+/** 旧版独立存放创作运行记录的状态键。 */
+function legacyCreativeRunKey(nodeId: string) {
+  return `world-studio.creative-run.${nodeId}`;
+}
+
+/**
+ * 迁移旧版节点字数与独立存储的创作运行记录，并分离全章与划词提案。
+ * 无需迁移的节点原样返回，以保留引用让增量写入跳过它们。
+ */
 async function migrateCreativeRuns(nodes: ManuscriptNode[]) {
-  return Promise.all(nodes.map(async (stored) => {
-    const node = { ...stored, wordCount: stored.wordCount ?? countManuscriptWords(stored.content) };
+  const legacyRuns = await readRecords<unknown>(STORE_STATE, nodes.map((node) => legacyCreativeRunKey(node.id)));
+  return nodes.map((stored, index) => {
+    const saved = legacyRuns[index];
+    const needsWordCount = stored.wordCount === undefined;
+    if (!needsWordCount && !stored.creativeRun && !stored.selectionRun && saved === undefined) return stored;
+    const node = needsWordCount ? { ...stored, wordCount: countManuscriptWords(stored.content) } : stored;
     if (node.creativeRun || node.selectionRun) return separateCreativeRuns(node);
-    const saved = await readRecord<unknown>(STORE_STATE, `world-studio.creative-run.${node.id}`);
     return isCreativeRun(saved) && saved.nodeId === node.id && saved.manuscriptId === node.manuscriptId
       ? separateCreativeRuns({ ...node, creativeRun: saved })
       : node;
-  }));
+  });
 }
 
-type PersistedEnvelope = {
-  state?: {
-    manuscripts?: Manuscript[];
-    nodes?: ManuscriptNode[];
-    _manuscriptIds?: string[];
-    _nodeIds?: string[];
-    _normalized?: boolean;
-    [key: string]: unknown;
-  };
-  [key: string]: unknown;
-};
+type PersistedManuscriptState = { manuscripts: Manuscript[]; nodes: ManuscriptNode[]; [key: string]: unknown };
 
-let queue = Promise.resolve();
-let manuscriptFingerprints = new Map<string, string>();
-let nodeFingerprints = new Map<string, string>();
+const normalized = createNormalizedPersistStorage<PersistedManuscriptState>({
+  collections: [
+    { field: "manuscripts", idsField: "_manuscriptIds", store: STORE_MANUSCRIPTS },
+    { field: "nodes", idsField: "_nodeIds", store: STORE_MANUSCRIPT_NODES },
+  ],
+  async afterRead(state) {
+    if (Array.isArray(state.nodes)) state.nodes = await migrateCreativeRuns(state.nodes as ManuscriptNode[]);
+  },
+  extraOperations(field, changed, removedIds) {
+    if (field !== "nodes") return [];
+    // The replacement is committed in the same transaction, so the legacy record can go.
+    const migratedOrRemoved = [
+      ...(changed as ManuscriptNode[]).filter((node) => node.creativeRun || node.selectionRun).map((node) => node.id),
+      ...removedIds,
+    ];
+    return migratedOrRemoved.map((id): BatchOperation => ({ type: "delete", store: STORE_STATE, key: legacyCreativeRunKey(id) }));
+  },
+});
 
-/** 返回当前串行化写入队列的 Promise，供外部等待持久化完成。 */
+/** 书稿 store 使用的对象级持久化存储：按记录增量、合并写入并以单事务提交。 */
+export const manuscriptPersistStorage = normalized.storage;
+
+/** 字符串信封接口，供直接读写 JSON 状态的调用方与测试使用。 */
+export const normalizedManuscriptStateStorage = normalized.stringStorage;
+
+/** 立即提交挂起的书稿写入并等待其完成。 */
 export function waitForManuscriptStateWrites() {
-  return queue;
+  return normalized.waitForWrites();
 }
-
-/** 将变更的记录增量写入 IndexedDB 对应存储表，并删除已移除记录及旧版兼容键。 */
-async function writeChanges<T extends { id: string; creativeRun?: CreativeRun; selectionRun?: CreativeRun }>(
-  store: typeof STORE_MANUSCRIPTS | typeof STORE_MANUSCRIPT_NODES,
-  values: T[],
-  previous: Map<string, string>,
-) {
-  const next = new Map(values.map((value) => [value.id, JSON.stringify(value)]));
-  const changed = values.filter((value) => previous.get(value.id) !== next.get(value.id));
-  await Promise.all(changed.map((value) => writeRecord(store, value.id, value)));
-  const removed = [...previous.keys()].filter((id) => !next.has(id));
-  await Promise.all(removed.map((id) => deleteRecord(store, id)));
-  if (store === STORE_MANUSCRIPT_NODES) {
-    // Remove the legacy record only after its replacement has been written.
-    const migratedOrRemoved = [...changed.filter((value) => value.creativeRun || value.selectionRun).map((value) => value.id), ...removed];
-    await Promise.all(migratedOrRemoved.map((id) => deleteRecord(STORE_STATE, `world-studio.creative-run.${id}`)));
-  }
-  return next;
-}
-
-export const normalizedManuscriptStateStorage: StateStorage = {
-  /** 从 IndexedDB 读取并重组归一化存储的手稿与节点状态。 */
-  async getItem(name) {
-    const raw = await indexedDbStateStorage.getItem(name);
-    if (!raw) return null;
-    const envelope = JSON.parse(raw) as PersistedEnvelope;
-    if (!envelope.state?._normalized) {
-      if (Array.isArray(envelope.state?.nodes)) {
-        envelope.state.nodes = await migrateCreativeRuns(envelope.state.nodes);
-      }
-      return JSON.stringify(envelope);
-    }
-
-    const [allManuscripts, allNodes] = await Promise.all([
-      readAllRecords<Manuscript>(STORE_MANUSCRIPTS),
-      readAllRecords<ManuscriptNode>(STORE_MANUSCRIPT_NODES),
-    ]);
-    const manuscriptsById = new Map(allManuscripts.map((item) => [item.id, item]));
-    const nodesById = new Map(allNodes.map((item) => [item.id, item]));
-    const manuscripts = (envelope.state._manuscriptIds ?? [])
-      .map((id) => manuscriptsById.get(id))
-      .filter((item): item is Manuscript => Boolean(item));
-    const storedNodes = (envelope.state._nodeIds ?? [])
-      .map((id) => nodesById.get(id))
-      .filter((item): item is ManuscriptNode => Boolean(item));
-    manuscriptFingerprints = new Map(manuscripts.map((item) => [item.id, JSON.stringify(item)]));
-    nodeFingerprints = new Map(storedNodes.map((item) => [item.id, JSON.stringify(item)]));
-    envelope.state.manuscripts = manuscripts;
-    envelope.state.nodes = await migrateCreativeRuns(storedNodes);
-    return JSON.stringify(envelope);
-  },
-
-  /** 将手稿与节点数据按增量写入独立存储表后，仅在状态信封中保留索引 ID。 */
-  setItem(name, value) {
-    const operation = queue.catch(() => undefined).then(async () => {
-      const envelope = JSON.parse(value) as PersistedEnvelope;
-      const state = envelope.state ?? {};
-      const manuscripts = Array.isArray(state.manuscripts) ? state.manuscripts : [];
-      const nodes = Array.isArray(state.nodes) ? state.nodes : [];
-      manuscriptFingerprints = await writeChanges(STORE_MANUSCRIPTS, manuscripts, manuscriptFingerprints);
-      nodeFingerprints = await writeChanges(STORE_MANUSCRIPT_NODES, nodes, nodeFingerprints);
-      state._manuscriptIds = manuscripts.map((item) => item.id);
-      state._nodeIds = nodes.map((item) => item.id);
-      state._normalized = true;
-      state.manuscripts = [];
-      state.nodes = [];
-      envelope.state = state;
-      await indexedDbStateStorage.setItem(name, JSON.stringify(envelope));
-    });
-    queue = operation;
-    return operation;
-  },
-
-  /** 清空内存指纹缓存并移除指定存储键。 */
-  async removeItem(name) {
-    await queue.catch(() => undefined);
-    manuscriptFingerprints = new Map();
-    nodeFingerprints = new Map();
-    await indexedDbStateStorage.removeItem(name);
-  },
-};

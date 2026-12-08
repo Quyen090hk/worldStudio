@@ -1,4 +1,4 @@
-import { LayoutGroup, motion, useReducedMotion } from "motion/react";
+import { LayoutGroup, m, useReducedMotion } from "motion/react";
 import { Link, useLocation } from "react-router-dom";
 import { preloadWorkspaceRoute } from "../../app/routeLoaders";
 import { useI18n } from "../i18n";
@@ -29,7 +29,7 @@ export function WorkspaceNavigation() {
               <Icon size={15} strokeWidth={1.65} />
               <span>{t(item.label)}</span>
               {active ? (
-                <motion.span
+                <m.span
                   className="ws-workspace-tab-marker"
                   layoutId="active-module"
                   transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 36 }}

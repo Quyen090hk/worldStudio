@@ -58,6 +58,9 @@ export type ResolvedTimelineItem = {
   color: string;
   importance: 1 | 2 | 3 | 4 | 5;
   certainty: TimelineCertainty;
+  mapId: string | null;
+  mapSnapshotId: string | null;
+  previewImageDataUrl: string | null;
 };
 
 /** 将时间线条目与关联关系合并解析为统一的可渲染时间线项目列表。 */
@@ -97,6 +100,9 @@ export function resolveTimelineItems(
           laneColors.get(category) ?? TIMELINE_CATEGORY_COLORS.Other,
         importance: item.importance ?? 3,
         certainty: item.certainty ?? "canon",
+        mapId: item.mapId ?? null,
+        mapSnapshotId: item.mapSnapshotId ?? null,
+        previewImageDataUrl: item.previewImageDataUrl ?? null,
       },
     ];
   });
@@ -132,6 +138,9 @@ export function resolveTimelineItems(
             relationship.status === "secret"
               ? "rumored"
               : "canon",
+          mapId: null,
+          mapSnapshotId: null,
+          previewImageDataUrl: null,
         },
       ];
     },

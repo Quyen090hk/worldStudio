@@ -1,6 +1,7 @@
-import { Component, lazy, Suspense, useEffect, useRef, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { AnimatePresence } from "motion/react";
-import { Outlet, useLocation } from "react-router-dom";
+import { X } from "lucide-react";
+import { Link, Outlet, useLocation } from "react-router-dom";
 
 import { useEntryStore } from "../../features/entries/stores/useEntryStore";
 import { useWorldStore } from "../../features/world/stores/useWorldStore";
@@ -12,6 +13,12 @@ import { Topbar } from "./Topbar";
 import { UndoToast } from "./UndoToast";
 import { EntryDrawerHost } from "./EntryDrawerHost";
 import { WorkspaceLoading } from "./WorkspaceLoading";
+import { WorkspaceOnboardingTour } from "./WorkspaceOnboardingTour";
+import {
+  clearStorageWriteError,
+  getStorageWriteError,
+  subscribeStorageWriteError,
+} from "../storage/storagePersistence";
 
 const WorldSetupPage = lazy(() => import("../../features/world/WorldSetupPage").then((module) => ({ default: module.WorldSetupPage })));
 const IdleFrontispiece = lazy(() => import("./IdleFrontispiece").then((module) => ({ default: module.IdleFrontispiece })));
@@ -35,6 +42,11 @@ export function AppLayout() {
     state.worlds.some((world) => world.id === state.activeWorldId),
   );
   const drawerOpen = useEntryStore((state) => state.drawerOpen);
+  const storageWriteError = useSyncExternalStore(
+    subscribeStorageWriteError,
+    getStorageWriteError,
+    () => null,
+  );
   const initialRoute = useRef(true);
   const currentModule = moduleForPath(location.pathname);
 
@@ -75,6 +87,32 @@ export function AppLayout() {
             className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 lg:px-8 lg:py-6"
           >
             <div className="mx-auto w-full max-w-[94rem]">
+              {storageWriteError ? (
+                <div
+                  role="alert"
+                  className="ws-compact-surface mb-4 flex flex-wrap items-center justify-between gap-3 p-4 text-sm"
+                >
+                  <p className="min-w-0 flex-1 text-red-500">
+                    {t(storageWriteError.quotaExceeded ? "storage.quotaExceeded" : "storage.writeFailed")}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <Link
+                      to="/settings"
+                      className="ws-button-secondary flex h-9 items-center rounded-full px-4 text-xs font-semibold"
+                    >
+                      {t("storage.openSettings")}
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={clearStorageWriteError}
+                      className="ws-icon-button"
+                      aria-label={t("common.close")}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                </div>
+              ) : null}
               <RouteErrorBoundary>
                 <Outlet />
               </RouteErrorBoundary>
@@ -86,6 +124,7 @@ export function AppLayout() {
         {drawerOpen ? <EntryDrawerHost key="entry-drawer" /> : null}
       </AnimatePresence>
       <UndoToast />
+      <WorkspaceOnboardingTour />
       <OptionalIdleScreen><Suspense fallback={null}><IdleFrontispiece /></Suspense></OptionalIdleScreen>
     </div>
   );

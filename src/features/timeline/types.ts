@@ -25,6 +25,9 @@ export type TimelineItem = {
   category?: TimelineCategory;
   importance?: 1 | 2 | 3 | 4 | 5;
   certainty?: TimelineCertainty;
+  mapId?: string | null;
+  mapSnapshotId?: string | null;
+  previewImageDataUrl?: string | null;
 };
 
 export type TimelineItemInput = Omit<TimelineItem, "id">;

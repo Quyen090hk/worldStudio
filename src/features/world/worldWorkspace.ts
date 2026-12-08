@@ -12,6 +12,7 @@ import {
 } from "./worldResourceReferences";
 import { DEFAULT_TIMELINE_LANES, DEFAULT_WORLD_YEAR_FORMAT } from "../timeline/timelineModel";
 import { useManuscriptStore } from "../manuscript/stores/useManuscriptStore";
+import { getActiveManuscript, getManuscriptWorldIds } from "../manuscript/manuscriptWorlds";
 import { withWorldWorkspaceTransition } from "./workspaceActivity";
 
 /** 生成带指定前缀的唯一标识符。 */
@@ -76,6 +77,7 @@ async function restoreStoredWorkspace(
   const existingManuscripts = {
     manuscripts: manuscriptState.manuscripts,
     nodes: manuscriptState.nodes,
+    activeManuscriptId: manuscriptState.activeManuscriptId,
     activeManuscriptByWorld: manuscriptState.activeManuscriptByWorld,
     activeNodeByManuscript: manuscriptState.activeNodeByManuscript,
   };
@@ -117,6 +119,7 @@ async function restoreStoredWorkspace(
   useManuscriptStore.setState({
     manuscripts,
     nodes,
+    activeManuscriptId: existingManuscripts.activeManuscriptId || preferredManuscriptId || "",
     activeManuscriptByWorld: {
       ...existingManuscripts.activeManuscriptByWorld,
       ...(preferredManuscriptId ? { [worldId]: preferredManuscriptId } : {}),
@@ -191,6 +194,7 @@ async function captureWorkspaceRecovery() {
   const manuscripts = {
     manuscripts: state.manuscripts,
     nodes: state.nodes,
+    activeManuscriptId: state.activeManuscriptId,
     activeManuscriptByWorld: state.activeManuscriptByWorld,
     activeNodeByManuscript: state.activeNodeByManuscript,
   };
@@ -207,14 +211,47 @@ async function captureWorkspaceRecovery() {
   };
 }
 
-/** 创建新的空白世界并切换为当前活跃世界。 */
-export async function createWorld(name: string, description: string) {
+/** 创建新的空白世界并切换为当前活跃世界，同时默认将其纳入当前活动书稿的世界集合。 */
+export async function createWorld(
+  name: string,
+  description: string,
+  options: { linkToActiveManuscript?: boolean } = {},
+) {
   await hydrateWorkspaceStores();
+  const manuscriptState = useManuscriptStore.getState();
+  const activeBefore = getActiveManuscript(
+    manuscriptState.manuscripts,
+    manuscriptState.activeManuscriptId,
+    manuscriptState.activeManuscriptByWorld,
+    useWorldRegistryStore.getState().activeWorldId,
+  );
   const world = record(id("world"), name.trim(), description.trim());
   await saveWorldWorkspace(world.id, blankBackup(world));
   useWorldRegistryStore.getState().upsert(world);
   await switchWorld(world.id);
+  if (options.linkToActiveManuscript !== false && activeBefore) {
+    useManuscriptStore.getState().linkWorldToManuscript(activeBefore.id, world.id);
+    await flushWorkspacePersistence();
+  }
   return world.id;
+}
+
+/** 切换当前活跃书稿；若当前活跃世界不属于目标书稿，自动切换至该书稿关联的首个可用世界。 */
+export async function switchManuscript(manuscriptId: string) {
+  await hydrateWorkspaceStores();
+  const manuscriptState = useManuscriptStore.getState();
+  const target = manuscriptState.manuscripts.find((item) => item.id === manuscriptId);
+  if (!target) return;
+  manuscriptState.setCurrentManuscript(manuscriptId);
+  const registry = useWorldRegistryStore.getState();
+  const linkedWorldIds = getManuscriptWorldIds(target);
+  if (linkedWorldIds.length && !linkedWorldIds.includes(registry.activeWorldId)) {
+    const nextWorld = registry.worlds.find((item) => linkedWorldIds.includes(item.id) && !item.archived)
+      ?? registry.worlds.find((item) => linkedWorldIds.includes(item.id));
+    if (nextWorld) {
+      await switchWorld(nextWorld.id);
+    }
+  }
 }
 
 /** 在工作区过渡队列中根据单世界备份创建并激活新世界。 */
@@ -299,6 +336,8 @@ async function deleteWorldData(worldId: string) {
         nextActiveId = "";
       }
     }
+    await flushWorkspacePersistence();
+    useManuscriptStore.getState().removeWorldFromAllManuscripts(worldId);
     await flushWorkspacePersistence();
     const worlds = useWorldRegistryStore.getState().worlds.filter((world) => world.id !== worldId);
     await stageWorldRegistry(worlds, nextActiveId);

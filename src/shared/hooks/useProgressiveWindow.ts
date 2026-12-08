@@ -28,6 +28,7 @@ export function useProgressiveWindow<T>(
     count: initialCount,
   }));
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const autoTimerRef = useRef<number | null>(null);
 
   const baseCount = windowState.resetKey === resetKey ? windowState.count : initialCount;
   const visibleCount = computeVisibleWindowCount(items.length, baseCount, ensureIndex);
@@ -36,6 +37,10 @@ export function useProgressiveWindow<T>(
 
   /** 增量展开下一批列表项。 */
   const showMore = useCallback(() => {
+    if (autoTimerRef.current !== null) {
+      window.clearTimeout(autoTimerRef.current);
+      autoTimerRef.current = null;
+    }
     setWindowState((current) => {
       const currentCount = current.resetKey === resetKey ? current.count : initialCount;
       const nextCount = computeVisibleWindowCount(items.length, currentCount + step, ensureIndex);
@@ -45,6 +50,10 @@ export function useProgressiveWindow<T>(
 
   /** 一次性展开当前过滤结果中的全部项目。 */
   const showAll = useCallback(() => {
+    if (autoTimerRef.current !== null) {
+      window.clearTimeout(autoTimerRef.current);
+      autoTimerRef.current = null;
+    }
     setWindowState({ resetKey, count: items.length });
   }, [items.length, resetKey]);
 
@@ -53,15 +62,30 @@ export function useProgressiveWindow<T>(
     if (!hasMore || !sentinel || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          showMore();
+        const intersecting = entries.some((entry) => entry.isIntersecting);
+        if (intersecting) {
+          if (autoTimerRef.current === null) {
+            autoTimerRef.current = window.setTimeout(() => {
+              autoTimerRef.current = null;
+              showMore();
+            }, 250);
+          }
+        } else if (autoTimerRef.current !== null) {
+          window.clearTimeout(autoTimerRef.current);
+          autoTimerRef.current = null;
         }
       },
-      { rootMargin: "240px 0px" },
+      { rootMargin: "120px 0px" },
     );
     observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [hasMore, showMore, visibleCount]);
+    return () => {
+      if (autoTimerRef.current !== null) {
+        window.clearTimeout(autoTimerRef.current);
+        autoTimerRef.current = null;
+      }
+      observer.disconnect();
+    };
+  }, [hasMore, showMore]);
 
   const visibleItems = useMemo(
     () => (visibleCount >= items.length ? items : items.slice(0, visibleCount)),

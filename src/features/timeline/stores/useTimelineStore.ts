@@ -22,6 +22,7 @@ type TimelineStore = {
   updateItem: (id: string, patch: Partial<TimelineItemInput>) => void;
   deleteItem: (id: string) => void;
   deleteItemsForEntry: (entryId: string) => void;
+  clearMapReferences: (mapId: string) => void;
   createEra: (input: TimelineEraInput) => string;
   updateEra: (id: string, patch: Partial<TimelineEraInput>) => void;
   deleteEra: (id: string) => void;
@@ -66,6 +67,14 @@ export const useTimelineStore = create<TimelineStore>()(
       deleteItemsForEntry: (entryId) =>
         set((state) => ({
           items: state.items.filter((item) => item.entryId !== entryId),
+        })),
+      clearMapReferences: (mapId) =>
+        set((state) => ({
+          items: state.items.map((item) =>
+            item.mapId === mapId
+              ? { ...item, mapId: null, mapSnapshotId: null }
+              : item,
+          ),
         })),
       createEra: (input) => {
         const id = createId().replace("timeline-", "era-");

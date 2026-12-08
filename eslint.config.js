@@ -18,5 +18,14 @@ export default defineConfig([
     languageOptions: {
       globals: globals.browser,
     },
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'CallExpression[callee.name=/^use[A-Z].*Store$/][arguments.length=0]',
+          message: 'Pass a selector (or useShallow) to Zustand stores, or use .getState() for actions.',
+        },
+      ],
+    },
   },
 ])

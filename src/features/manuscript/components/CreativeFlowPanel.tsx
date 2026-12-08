@@ -12,6 +12,7 @@ import {
   MAX_CREATIVE_PROSE_CHARS, MAX_SECTION_CONTEXT_CHARS, planMessages,
   CreativeModelError, requestCreativeCompletion, resolveCreativeEndpoint, revisionMessages, type CreativeRun, type ModelConnection,
 } from "../creativeFlow";
+import { useMapStore } from "../../map/stores/useMapStore";
 import { useManuscriptStore } from "../stores/useManuscriptStore";
 import { waitForManuscriptStateWrites } from "../stores/normalizedManuscriptStateStorage";
 import type { Manuscript, ManuscriptNode } from "../types";
@@ -48,8 +49,13 @@ export function CreativeFlowPanel({ scope, worldId, world, manuscript, node, nod
     try { const url = resolveCreativeEndpoint(endpoint); return `${url.origin}${url.pathname}`; }
     catch { return ""; }
   }, [endpoint]);
+  const mapSnapshots = useMapStore((state) => state.snapshots);
+  const generatedMaps = useMapStore((state) => state.generatedMaps);
   const controller = useRef<AbortController | null>(null);
-  const context = useMemo(() => buildCreativeContext({ worldId, world, manuscript, node, nodes, entries, timelineItems }), [worldId, world, manuscript, node, nodes, entries, timelineItems]);
+  const context = useMemo(
+    () => buildCreativeContext({ worldId, world, manuscript, node, nodes, entries, timelineItems, mapSnapshots, generatedMaps }),
+    [worldId, world, manuscript, node, nodes, entries, timelineItems, mapSnapshots, generatedMaps],
+  );
   const [previousAcceptedRun] = useState(() => storedRun?.acceptedContent ? storedRun.id : null);
   const run = textSelection && storedRun?.acceptedContent && storedRun.id === previousAcceptedRun ? undefined : storedRun;
   const candidate = run ? creativeCandidate(run) : "";

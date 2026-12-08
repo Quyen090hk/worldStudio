@@ -1,5 +1,6 @@
 import { createEntryDocument, entryContentToMarkdown, importedContentToDocument, measureEntryDocument, parseEntryDocument, type EntryDocumentNode } from "../entries/utils/entryDocument";
 import type { Entry } from "../entries/types";
+import type { GeneratedMapData, MapHistoricalSnapshot } from "../map/types";
 import type { TimelineItem } from "../timeline/types";
 import type { WorldProfile } from "../world/types";
 import type { Manuscript, ManuscriptNode } from "./types";
@@ -125,7 +126,7 @@ function fingerprint(value: string) {
   return (hash >>> 0).toString(16);
 }
 
-/** 聚合世界观、手稿、当前章节、关联条目、时间线及前文构建 AI 创作上下文与完整性指纹。 */
+/** 聚合世界观、手稿、当前章节、关联条目、时间线、地图历史战局及前文构建 AI 创作上下文与完整性指纹。 */
 export function buildCreativeContext(input: {
   worldId: string;
   world: WorldProfile;
@@ -134,8 +135,21 @@ export function buildCreativeContext(input: {
   nodes: ManuscriptNode[];
   entries: Entry[];
   timelineItems: TimelineItem[];
+  mapSnapshots?: MapHistoricalSnapshot[];
+  generatedMaps?: Record<string, GeneratedMapData>;
 }): CreativeContext {
-  const { worldId, world, manuscript, node, nodes, entries, timelineItems } = input;
+  const {
+    worldId,
+    world,
+    manuscript,
+    node,
+    nodes,
+    entries,
+    timelineItems,
+    mapSnapshots = [],
+    generatedMaps = {},
+  } = input;
+  const snapshotsById = new Map(mapSnapshots.map((s) => [s.id, s]));
   const sources: CreativeSource[] = [];
   const blocks: string[] = [];
   /** 在总上下文字符预算内按优先级追加单个来源片段。 */
@@ -157,12 +171,58 @@ export function buildCreativeContext(input: {
 
   const linkedIds = new Set([node.povEntryId, ...node.characterEntryIds, ...node.locationEntryIds].filter((id): id is string => Boolean(id)));
   const linkedEntries = entries.filter((item) => linkedIds.has(item.id));
-  for (const entry of linkedEntries) {
-    add("entry", entry.id, entry.title, [entry.type, entry.summary, entryContentToMarkdown(entry.content)].filter(Boolean).join("\n"), 2200);
-  }
   const linkedEvents = timelineItems.filter((event) => node.timelineItemIds.includes(event.id));
+  const activeSnapForNode = linkedEvents
+    .map((event) => (event.mapSnapshotId ? snapshotsById.get(event.mapSnapshotId) : undefined))
+    .find((snap): snap is MapHistoricalSnapshot => Boolean(snap));
+
+  const formatProvinceSummary = (entryId: string): string => {
+    const mapSources = activeSnapForNode && generatedMaps[activeSnapForNode.mapId]
+      ? [[generatedMaps[activeSnapForNode.mapId], activeSnapForNode.states, activeSnapForNode.provinces] as const]
+      : Object.values(generatedMaps).map((gen) => [gen, gen.baseStates, gen.baseProvinces] as const);
+    const notes: string[] = [];
+    for (const [gen, sts, provs] of mapSources) {
+      for (const geom of gen.provinces) {
+        const st = provs[geom.id];
+        if (!st || !st.linkedEntryIds.includes(entryId)) continue;
+        const owner = st.ownerStateId ? sts.find((s) => s.id === st.ownerStateId)?.name ?? "Unclaimed" : "Unclaimed";
+        notes.push(`Map region ${st.name || geom.name} (${owner}, status: ${st.status})${st.description ? `: ${st.description}` : ""}`);
+      }
+    }
+    return notes.join("\n");
+  };
+
+  for (const entry of linkedEntries) {
+    const mapNote = formatProvinceSummary(entry.id);
+    add("entry", entry.id, entry.title, [entry.type, entry.summary, mapNote, entryContentToMarkdown(entry.content)].filter(Boolean).join("\n"), 2200);
+  }
   for (const item of linkedEvents) {
-    add("timeline", item.id, item.title, `${item.startYear}${item.endYear === null ? "" : `–${item.endYear}`} · ${item.certainty ?? "canon"}\n${item.description}`, 1200);
+    const snap = item.mapSnapshotId ? snapshotsById.get(item.mapSnapshotId) : undefined;
+    let mapSnapshotSummary = "";
+    if (snap) {
+      const gen = generatedMaps[snap.mapId];
+      const activeWars = snap.wars
+        .filter((w) => w.active)
+        .map((w) => {
+          const a = snap.states.find((s) => s.id === w.attackerStateId)?.name ?? w.attackerStateId;
+          const d = snap.states.find((s) => s.id === w.defenderStateId)?.name ?? w.defenderStateId;
+          return `${w.name} (${a} vs ${d})`;
+        });
+      const warzones = Object.entries(snap.provinces)
+        .filter(([, p]) => p.status !== "peace")
+        .map(([pid, p]) => {
+          const pName = p.name || gen?.provinces.find((g) => g.id === pid)?.name || pid;
+          const owner = p.ownerStateId ? snap.states.find((s) => s.id === p.ownerStateId)?.name ?? "" : "";
+          return `${pName} [${p.status}${owner ? `, ${owner}` : ""}]${p.description ? `: ${p.description}` : ""}`;
+        });
+      mapSnapshotSummary = [
+        activeWars.length ? `Active wars: ${activeWars.join("; ")}` : "",
+        warzones.length ? `Conflict & special regions: ${warzones.slice(0, 12).join("; ")}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
+    add("timeline", item.id, item.title, `${item.startYear}${item.endYear === null ? "" : `–${item.endYear}`} · ${item.certainty ?? "canon"}\n${item.description}${mapSnapshotSummary ? `\n${mapSnapshotSummary}` : ""}`, 1800);
   }
 
   const siblings = nodes.filter((item) => item.manuscriptId === node.manuscriptId && item.parentId === node.parentId && item.kind !== "volume").sort((a, b) => a.order - b.order);
@@ -171,7 +231,10 @@ export function buildCreativeContext(input: {
 
   const text = blocks.join("\n\n");
   // Include unabridged sources so an edit outside an excerpt also invalidates the run.
-  const signature = { worldId, text, world: [world.name, world.description, world.memo], manuscript: [manuscript.id, manuscript.title, manuscript.synopsis], node: [node.id, node.title, node.synopsis, node.content, node.povEntryId, node.characterEntryIds, node.locationEntryIds, node.timelineItemIds], entries: linkedEntries.map((entry) => [entry.id, entry.title, entry.type, entry.summary, entry.content]), events: linkedEvents, previous: previous ? [previous.id, previous.title, previous.synopsis, previous.content] : null };
+  const linkedMapFingerprints = activeSnapForNode
+    ? { id: activeSnapForNode.id, updatedAt: activeSnapForNode.updatedAt, wars: activeSnapForNode.wars, provinces: activeSnapForNode.provinces }
+    : Object.entries(generatedMaps).map(([mid, g]) => [mid, g.baseWars, g.baseProvinces]);
+  const signature = { worldId, text, world: [world.name, world.description, world.memo], manuscript: [manuscript.id, manuscript.title, manuscript.synopsis], node: [node.id, node.title, node.synopsis, node.content, node.povEntryId, node.characterEntryIds, node.locationEntryIds, node.timelineItemIds], entries: linkedEntries.map((entry) => [entry.id, entry.title, entry.type, entry.summary, entry.content]), events: linkedEvents, mapState: linkedMapFingerprints, previous: previous ? [previous.id, previous.title, previous.synopsis, previous.content] : null };
   return { text, sources, fingerprint: fingerprint(JSON.stringify(signature)) };
 }
 

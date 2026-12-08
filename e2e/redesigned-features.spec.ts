@@ -297,3 +297,58 @@ test("keeps desktop power controls accessible on mobile with zero horizontal ove
     expect(overflow).toBeLessThanOrEqual(1);
   }
 });
+
+test("supports one book with multiple shared worlds, chapter world auto-switching, and interactive guide", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium", "Desktop multi-world manuscript & guide flow");
+  await openWorkspace(page);
+
+  await page.getByLabel("Work title", { exact: true }).fill("Book Alpha");
+  await page.getByRole("button", { name: "Create and begin writing", exact: true }).click();
+
+  await page.getByRole("button", { name: "Add world to this book", exact: true }).click();
+  await page.getByRole("dialog").getByRole("textbox").fill("Second Realm");
+  await page.getByRole("dialog").getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("dialog").getByRole("textbox").fill("Parallel world");
+  await page.getByRole("dialog").getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Switch world: Second Realm", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Atelier Review", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Atelier Review", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Switch world: Atelier Review", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Chapter", exact: true }).click();
+  const chapterInput = page.locator("aside form input");
+  await chapterInput.fill("Chapter in Second Realm");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+
+  await page.getByRole("button", { name: "Section world", exact: true }).click();
+  await page.getByRole("option", { name: "Second Realm", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Switch world: Second Realm", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: /Chapter One/ }).first().click();
+  await expect(page.getByRole("button", { name: "Section world", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Section world", exact: true }).click();
+  await page.getByRole("option", { name: "Atelier Review", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Switch world: Atelier Review", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: /Chapter in Second Realm/ }).first().click();
+  await expect(page.getByRole("button", { name: "Switch world: Second Realm", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: /Switch book:/ }).click();
+  await page.getByRole("menu", { name: "Switch book" }).getByRole("button", { name: "New work" }).click();
+  await page.getByRole("dialog").getByRole("textbox").fill("Book Beta");
+  await page.getByRole("dialog").getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Switch book: Book Beta", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: /Switch world:/ }).click();
+  await page.getByRole("menuitemradio", { name: /Atelier Review/ }).click();
+  await expect(page.getByRole("button", { name: "Switch world: Atelier Review", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Interactive guide", exact: true }).click();
+  const guide = page.getByRole("dialog", { name: "Creator Guide" });
+  await expect(guide).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(guide.getByText("Completed", { exact: true })).toBeVisible();
+  await guide.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(guide).toHaveCount(0);
+});

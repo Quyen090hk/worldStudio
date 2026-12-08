@@ -31,10 +31,14 @@ import {
 import { useRelationshipStore } from "../graph/stores/useRelationshipStore";
 import type {
   ConnectionType,
+  GeneratedMapData,
   MapConnection,
+  MapHistoricalSnapshot,
+  MapKind,
   MapLayer,
   MapMarker,
   MapScale,
+  MapViewStyle,
   MarkerCategory,
   WorldMap,
 } from "../map/types";
@@ -96,6 +100,7 @@ export type WorkspaceBackupData = {
   manuscripts: {
     items: Manuscript[];
     nodes: ManuscriptNode[];
+    activeManuscriptId?: string;
     activeManuscriptByWorld: Record<string, string>;
     activeNodeByManuscript: Record<string, string>;
   };
@@ -113,6 +118,9 @@ export type WorkspaceBackupData = {
     markers: MapMarker[];
     connections: MapConnection[];
     images: WorkspaceMapImage[];
+    generatedMaps?: Record<string, GeneratedMapData>;
+    snapshots?: MapHistoricalSnapshot[];
+    activeSnapshotByMap?: Record<string, string | null>;
   };
   assetLibrary: {
     items: AssetRecord[];
@@ -166,7 +174,18 @@ const MANUSCRIPT_NODE_STATUSES = ["idea", "outline", "draft", "revised", "final"
 
 /** 校验值是否为合法的手稿对象。 */
 function isManuscript(value: unknown): value is Manuscript {
-  return isRecord(value) && typeof value.id === "string" && typeof value.worldId === "string" && typeof value.title === "string" && typeof value.synopsis === "string" && MANUSCRIPT_STATUSES.includes(String(value.status)) && (value.targetWordCount === null || (isFiniteNumber(value.targetWordCount) && value.targetWordCount >= 0)) && typeof value.createdAt === "string" && typeof value.updatedAt === "string";
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.worldId === "string" &&
+    (value.worldIds === undefined || isStringArray(value.worldIds)) &&
+    typeof value.title === "string" &&
+    typeof value.synopsis === "string" &&
+    MANUSCRIPT_STATUSES.includes(String(value.status)) &&
+    (value.targetWordCount === null || (isFiniteNumber(value.targetWordCount) && value.targetWordCount >= 0)) &&
+    typeof value.createdAt === "string" &&
+    typeof value.updatedAt === "string"
+  );
 }
 
 /** 校验值是否为合法的手稿大纲节点对象。 */
@@ -177,7 +196,26 @@ function isManuscriptNode(value: unknown): value is ManuscriptNode {
     if (run !== undefined && (!isCreativeRun(run) || run.nodeId !== value.id || run.manuscriptId !== value.manuscriptId || (key === "selectionRun" && !isSelectionRun(run)))) return false;
   }
   if (value.selectionRun && isSelectionRun(value.creativeRun as CreativeRun | undefined)) return false;
-  return typeof value.id === "string" && typeof value.manuscriptId === "string" && (value.parentId === null || typeof value.parentId === "string") && MANUSCRIPT_NODE_KINDS.includes(String(value.kind)) && typeof value.title === "string" && typeof value.synopsis === "string" && typeof value.content === "string" && (value.wordCount === undefined || (isFiniteNumber(value.wordCount) && value.wordCount >= 0)) && isFiniteNumber(value.order) && value.order >= 0 && MANUSCRIPT_NODE_STATUSES.includes(String(value.status)) && (value.povEntryId === null || typeof value.povEntryId === "string") && isStringArray(value.characterEntryIds) && isStringArray(value.locationEntryIds) && isStringArray(value.timelineItemIds) && typeof value.createdAt === "string" && typeof value.updatedAt === "string";
+  return (
+    typeof value.id === "string" &&
+    typeof value.manuscriptId === "string" &&
+    (value.parentId === null || typeof value.parentId === "string") &&
+    MANUSCRIPT_NODE_KINDS.includes(String(value.kind)) &&
+    (value.worldId === undefined || value.worldId === null || typeof value.worldId === "string") &&
+    typeof value.title === "string" &&
+    typeof value.synopsis === "string" &&
+    typeof value.content === "string" &&
+    (value.wordCount === undefined || (isFiniteNumber(value.wordCount) && value.wordCount >= 0)) &&
+    isFiniteNumber(value.order) &&
+    value.order >= 0 &&
+    MANUSCRIPT_NODE_STATUSES.includes(String(value.status)) &&
+    (value.povEntryId === null || typeof value.povEntryId === "string") &&
+    isStringArray(value.characterEntryIds) &&
+    isStringArray(value.locationEntryIds) &&
+    isStringArray(value.timelineItemIds) &&
+    typeof value.createdAt === "string" &&
+    typeof value.updatedAt === "string"
+  );
 }
 const RELATIONSHIP_DIRECTIONS: RelationshipDirection[] = [
   "directed",
@@ -349,6 +387,9 @@ function isRelationship(value: unknown): value is EntryRelationship {
   );
 }
 
+const MAP_KINDS: MapKind[] = ["image", "generated"];
+const MAP_VIEW_STYLES: MapViewStyle[] = ["hybrid", "political", "terrain", "biome"];
+
 /** 校验值是否为合法的时间线事件条目对象。 */
 function isTimelineItem(value: unknown): value is TimelineItem {
   return (
@@ -364,7 +405,13 @@ function isTimelineItem(value: unknown): value is TimelineItem {
     (value.importance === undefined ||
       ([1, 2, 3, 4, 5] as number[]).includes(value.importance as number)) &&
     (value.certainty === undefined ||
-      TIMELINE_CERTAINTIES.includes(value.certainty as TimelineCertainty))
+      TIMELINE_CERTAINTIES.includes(value.certainty as TimelineCertainty)) &&
+    (value.mapId === undefined || value.mapId === null || typeof value.mapId === "string") &&
+    (value.mapSnapshotId === undefined || value.mapSnapshotId === null || typeof value.mapSnapshotId === "string") &&
+    (value.previewImageDataUrl === undefined ||
+      value.previewImageDataUrl === null ||
+      (typeof value.previewImageDataUrl === "string" &&
+        (value.previewImageDataUrl === "" || value.previewImageDataUrl.startsWith("data:image/"))))
   );
 }
 
@@ -409,7 +456,43 @@ function isWorldMap(value: unknown): value is WorldMap {
     typeof value.name === "string" &&
     MAP_SCALES.includes(value.scale as MapScale) &&
     typeof value.description === "string" &&
-    typeof value.createdAt === "string"
+    typeof value.createdAt === "string" &&
+    (value.kind === undefined || MAP_KINDS.includes(value.kind as MapKind)) &&
+    (value.viewStyle === undefined || MAP_VIEW_STYLES.includes(value.viewStyle as MapViewStyle))
+  );
+}
+
+/** 校验值是否为合法的程序化生成地图数据结构。 */
+function isGeneratedMapData(value: unknown): value is GeneratedMapData {
+  return (
+    isRecord(value) &&
+    isRecord(value.config) &&
+    isFiniteNumber(value.width) &&
+    isFiniteNumber(value.height) &&
+    Array.isArray(value.provinces) &&
+    Array.isArray(value.rivers) &&
+    Array.isArray(value.baseStates) &&
+    isRecord(value.baseProvinces) &&
+    Array.isArray(value.baseWars)
+  );
+}
+
+/** 校验值是否为合法的地图历史事件快照对象。 */
+function isMapHistoricalSnapshot(value: unknown): value is MapHistoricalSnapshot {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.mapId === "string" &&
+    (value.timelineItemId === null || typeof value.timelineItemId === "string") &&
+    isFiniteNumber(value.year) &&
+    typeof value.title === "string" &&
+    typeof value.summary === "string" &&
+    Array.isArray(value.states) &&
+    isRecord(value.provinces) &&
+    Array.isArray(value.wars) &&
+    (value.previewDataUrl === null ||
+      (typeof value.previewDataUrl === "string" && value.previewDataUrl.startsWith("data:image/"))) &&
+    typeof value.updatedAt === "string"
   );
 }
 
@@ -600,6 +683,7 @@ function validateReferences(
   assertUniqueIds(data.atlas.markers, "Map markers");
   assertUniqueIds(data.atlas.connections, "Map connections");
   assertUniqueIds(data.assetLibrary.items, "Assets");
+  if (data.atlas.snapshots) assertUniqueIds(data.atlas.snapshots, "Map snapshots");
   assertUniqueIds(data.canvas.cards, "Canvas cards");
   assertUniqueIds(data.canvas.connections, "Canvas connections");
 
@@ -870,6 +954,7 @@ export function validateWorkspaceBackupObject(value: unknown): WorkspaceBackup {
     !data.manuscripts.items.every(isManuscript) ||
     !Array.isArray(data.manuscripts.nodes) ||
     !data.manuscripts.nodes.every(isManuscriptNode) ||
+    (data.manuscripts.activeManuscriptId !== undefined && typeof data.manuscripts.activeManuscriptId !== "string") ||
     !isRecord(data.manuscripts.activeManuscriptByWorld) ||
     !isRecord(data.manuscripts.activeNodeByManuscript) ||
     !isRecord(data.timeline) ||
@@ -894,6 +979,13 @@ export function validateWorkspaceBackupObject(value: unknown): WorkspaceBackup {
     !data.atlas.connections.every(isMapConnection) ||
     !Array.isArray(data.atlas.images) ||
     !data.atlas.images.every(isMapImage) ||
+    (data.atlas.generatedMaps !== undefined &&
+      (!isRecord(data.atlas.generatedMaps) ||
+        !Object.values(data.atlas.generatedMaps).every(isGeneratedMapData))) ||
+    (data.atlas.snapshots !== undefined &&
+      (!Array.isArray(data.atlas.snapshots) ||
+        !data.atlas.snapshots.every(isMapHistoricalSnapshot))) ||
+    (data.atlas.activeSnapshotByMap !== undefined && !isRecord(data.atlas.activeSnapshotByMap)) ||
     !isRecord(data.assetLibrary) ||
     !Array.isArray(data.assetLibrary.items) ||
     !data.assetLibrary.items.every(isAssetRecord) ||
@@ -933,11 +1025,23 @@ export function parseWorkspaceBackup(serialized: string) {
 export function remapWorkspaceBackupWorld(backup: WorkspaceBackup, worldId: string): WorkspaceBackup {
   const remapped = structuredClone(backup);
   const manuscriptIds = new Set(remapped.data.manuscripts.items.map((manuscript) => manuscript.id));
-  const preferred = Object.values(remapped.data.manuscripts.activeManuscriptByWorld).find((manuscriptId) => manuscriptIds.has(manuscriptId));
-  remapped.data.manuscripts.items = remapped.data.manuscripts.items.map((manuscript) => ({ ...manuscript, worldId }));
+  const preferred =
+    (remapped.data.manuscripts.activeManuscriptId && manuscriptIds.has(remapped.data.manuscripts.activeManuscriptId)
+      ? remapped.data.manuscripts.activeManuscriptId
+      : undefined) ??
+    Object.values(remapped.data.manuscripts.activeManuscriptByWorld).find((manuscriptId) => manuscriptIds.has(manuscriptId));
+  remapped.data.manuscripts.items = remapped.data.manuscripts.items.map((manuscript) => ({
+    ...manuscript,
+    worldId,
+    worldIds: [...new Set([worldId, ...(manuscript.worldIds ?? []).filter((item) => item && item !== manuscript.worldId)])],
+  }));
+  remapped.data.manuscripts.nodes = remapped.data.manuscripts.nodes.map((node) =>
+    typeof node.worldId === "string" && node.worldId ? { ...node, worldId } : node,
+  );
   remapped.data.manuscripts.activeManuscriptByWorld = preferred || remapped.data.manuscripts.items[0]
     ? { [worldId]: preferred ?? remapped.data.manuscripts.items[0].id }
     : {};
+  remapped.data.manuscripts.activeManuscriptId = preferred ?? remapped.data.manuscripts.items[0]?.id ?? "";
   return validateWorkspaceBackupObject(remapped);
 }
 
@@ -1042,6 +1146,9 @@ export function sanitizeWorkspaceData(
     manuscripts: {
       items: data.manuscripts.items,
       nodes: manuscriptNodes,
+      ...(data.manuscripts.activeManuscriptId && manuscriptIds.has(data.manuscripts.activeManuscriptId)
+        ? { activeManuscriptId: data.manuscripts.activeManuscriptId }
+        : {}),
       activeManuscriptByWorld,
       activeNodeByManuscript,
     },
@@ -1066,6 +1173,25 @@ export function sanitizeWorkspaceData(
         );
       }),
       images: data.atlas.images.filter((image) => mapIds.has(image.mapId)),
+      ...(data.atlas.generatedMaps
+        ? {
+            generatedMaps: Object.fromEntries(
+              Object.entries(data.atlas.generatedMaps).filter(([mapId]) => mapIds.has(mapId)),
+            ),
+          }
+        : {}),
+      ...(data.atlas.snapshots
+        ? {
+            snapshots: data.atlas.snapshots.filter((snapshot) => mapIds.has(snapshot.mapId)),
+          }
+        : {}),
+      ...(data.atlas.activeSnapshotByMap
+        ? {
+            activeSnapshotByMap: Object.fromEntries(
+              Object.entries(data.atlas.activeSnapshotByMap).filter(([mapId]) => mapIds.has(mapId)),
+            ),
+          }
+        : {}),
     },
     assetLibrary: {
       items: assetItems,
@@ -1122,6 +1248,7 @@ async function createWorkspacePackage(includeBinaryFiles: boolean): Promise<Work
     manuscripts: {
       items: manuscriptState.manuscripts,
       nodes: manuscriptState.nodes,
+      activeManuscriptId: manuscriptState.activeManuscriptId,
       activeManuscriptByWorld: manuscriptState.activeManuscriptByWorld,
       activeNodeByManuscript: manuscriptState.activeNodeByManuscript,
     },
@@ -1139,6 +1266,9 @@ async function createWorkspacePackage(includeBinaryFiles: boolean): Promise<Work
       markers: mapState.markers,
       connections: mapState.connections,
       images,
+      generatedMaps: mapState.generatedMaps,
+      snapshots: mapState.snapshots,
+      activeSnapshotByMap: mapState.activeSnapshotByMap,
     },
     assetLibrary: {
       items: assetItems,
@@ -1277,6 +1407,7 @@ function applyWorkspaceData(data: WorkspaceBackupData) {
   useManuscriptStore.setState({
     manuscripts: data.manuscripts.items,
     nodes: data.manuscripts.nodes,
+    activeManuscriptId: data.manuscripts.activeManuscriptId ?? data.manuscripts.items[0]?.id ?? "",
     activeManuscriptByWorld: data.manuscripts.activeManuscriptByWorld,
     activeNodeByManuscript: data.manuscripts.activeNodeByManuscript,
   });
@@ -1293,6 +1424,9 @@ function applyWorkspaceData(data: WorkspaceBackupData) {
     layers: data.atlas.layers,
     markers: data.atlas.markers,
     connections: data.atlas.connections,
+    generatedMaps: data.atlas.generatedMaps ?? {},
+    snapshots: data.atlas.snapshots ?? [],
+    activeSnapshotByMap: data.atlas.activeSnapshotByMap ?? {},
   });
   useAssetStore.setState({ assets: data.assetLibrary.items });
   useCanvasStore.setState({
@@ -1334,6 +1468,7 @@ export async function restoreWorkspaceBackup(
     manuscripts: {
       items: useManuscriptStore.getState().manuscripts,
       nodes: useManuscriptStore.getState().nodes,
+      activeManuscriptId: useManuscriptStore.getState().activeManuscriptId,
       activeManuscriptByWorld: useManuscriptStore.getState().activeManuscriptByWorld,
       activeNodeByManuscript: useManuscriptStore.getState().activeNodeByManuscript,
     },
@@ -1351,6 +1486,9 @@ export async function restoreWorkspaceBackup(
       markers: currentMapState.markers,
       connections: currentMapState.connections,
       images: [],
+      generatedMaps: currentMapState.generatedMaps,
+      snapshots: currentMapState.snapshots,
+      activeSnapshotByMap: currentMapState.activeSnapshotByMap,
     },
     assetLibrary: {
       items: currentAssetState.assets,

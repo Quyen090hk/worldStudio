@@ -23,6 +23,7 @@ export function ProgressiveWindowFooter({
   return (
     <div
       ref={sentinelRef}
+      style={{ overflowAnchor: "none" }}
       className="flex flex-wrap items-center justify-center gap-2 border-t border-[var(--border)] px-4 py-3"
     >
       <button

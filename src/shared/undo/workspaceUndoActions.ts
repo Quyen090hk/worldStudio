@@ -1,5 +1,6 @@
 import { useCanvasStore } from "../../features/canvas/stores/useCanvasStore";
 import { useRelationshipStore } from "../../features/graph/stores/useRelationshipStore";
+import { useMapStore } from "../../features/map/stores/useMapStore";
 import { useTimelineStore } from "../../features/timeline/stores/useTimelineStore";
 import { useUndoStore } from "./useUndoStore";
 
@@ -20,13 +21,20 @@ export function removeRelationshipWithUndo(id: string, label: string) {
   });
 }
 
-/** 删除指定时间线事件条目并注册可撤销操作（撤回时按原索引恢复）。 */
+/** 删除指定时间线事件条目并解绑地图快照引用，注册可撤销操作（撤回时一并恢复绑定）。 */
 export function removeTimelineItemWithUndo(id: string, label: string) {
   const state = useTimelineStore.getState();
   const index = state.items.findIndex((item) => item.id === id);
   const item = state.items[index];
   if (!item) return;
+  const boundSnapshotIds = useMapStore
+    .getState()
+    .snapshots.filter((snap) => snap.timelineItemId === id)
+    .map((snap) => snap.id);
   state.deleteItem(id);
+  if (boundSnapshotIds.length) {
+    useMapStore.getState().clearTimelineBinding(id);
+  }
   useUndoStore.getState().show(label, () => {
     useTimelineStore.setState((current) => {
       if (current.items.some((value) => value.id === id)) return current;
@@ -34,6 +42,14 @@ export function removeTimelineItemWithUndo(id: string, label: string) {
       items.splice(Math.min(index, items.length), 0, item);
       return { items };
     });
+    if (boundSnapshotIds.length) {
+      const boundSet = new Set(boundSnapshotIds);
+      useMapStore.setState((mapState) => ({
+        snapshots: mapState.snapshots.map((snap) =>
+          boundSet.has(snap.id) ? { ...snap, timelineItemId: id } : snap,
+        ),
+      }));
+    }
   });
 }
 

@@ -1,6 +1,6 @@
 [package]
 name = "world-studio"
-version = "0.1.0"
+version = "0.1.1"
 description = "World Studio - Local-first fiction & worldbuilding desk"
 authors = ["Quyen"]
 license = "MIT"

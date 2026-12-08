@@ -1,8 +1,12 @@
-import { Focus, Pencil, Trash2, X } from "lucide-react";
-
+import { Camera, ExternalLink, Focus, ImagePlus, Map as MapIcon, Pencil, Swords, Trash2, X } from "lucide-react";
+import { useRef } from "react";
 import { useI18n } from "../../../shared/i18n";
+import { renderSnapshotThumbnailDataUrl } from "../../map/generator/renderMapCanvas";
+import { resolveActiveStageBundle, useMapStore } from "../../map/stores/useMapStore";
+import { useTimelineStore } from "../stores/useTimelineStore";
 import { formatWorldYear, type ResolvedTimelineItem } from "../timelineModel";
 import type { WorldYearFormat } from "../types";
+import { compressImageFileToDataUrl } from "../utils/previewImage";
 
 type RelationshipSummary = {
   id: string;
@@ -12,7 +16,7 @@ type RelationshipSummary = {
   inverseLabel: string;
 };
 
-/** 时间线事件详情侧边栏组件，展示时间、重要度、确定性、关联关系及操作入口。 */
+/** 时间线事件详情侧边栏组件，支持预览图上传/灯箱查看、绑定地图快照跳转、时间与关联关系编辑。 */
 export function TimelineDetails({
   item,
   yearFormat,
@@ -20,6 +24,9 @@ export function TimelineDetails({
   relationships,
   editItem,
   deleteItem,
+  updatePreviewImage,
+  openMapSnapshot,
+  openLightbox,
   close,
   openEntry,
   openGraph,
@@ -30,11 +37,66 @@ export function TimelineDetails({
   relationships: RelationshipSummary[];
   editItem?: () => void;
   deleteItem: (id: string) => void;
+  updatePreviewImage?: (dataUrl: string | null) => void;
+  openMapSnapshot?: (mapId: string, snapshotId: string) => void;
+  openLightbox?: (dataUrl: string, title: string) => void;
   close: () => void;
   openEntry: () => void;
   openGraph: () => void;
 }) {
   const { locale, t } = useI18n();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const maps = useMapStore((s) => s.maps);
+  const activeMapId = useMapStore((s) => s.activeMapId);
+  const generatedMaps = useMapStore((s) => s.generatedMaps);
+  const snapshots = useMapStore((s) => s.snapshots);
+  const createSnapshot = useMapStore((s) => s.createSnapshot);
+  const updateItem = useTimelineStore((s) => s.updateItem);
+
+  const boundSnap = item.mapSnapshotId
+    ? snapshots.find((s) => s.id === item.mapSnapshotId) ?? null
+    : null;
+  const boundMap = item.mapId ? maps.find((m) => m.id === item.mapId) ?? null : null;
+  const targetGeneratedMapId = generatedMaps[activeMapId]
+    ? activeMapId
+    : (Object.keys(generatedMaps)[0] ?? null);
+  const previewSrc = item.previewImageDataUrl || boundSnap?.previewDataUrl || null;
+  const warzoneCount = boundSnap
+    ? Object.values(boundSnap.provinces).filter((p) => p.status === "warzone" || p.status === "besieged").length
+    : 0;
+
+  /** 为当前未绑定地图快照的时间轴事件在生成式地图上即时创建快照并双向绑定。 */
+  function handleCreateSnapshotForEvent() {
+    if (item.source !== "entry" || boundSnap || !targetGeneratedMapId) return;
+    const mapState = useMapStore.getState();
+    const { generated, bundle } = resolveActiveStageBundle(mapState, targetGeneratedMapId);
+    const mapRecord = maps.find((m) => m.id === targetGeneratedMapId);
+    const previewDataUrl = generated && bundle
+      ? renderSnapshotThumbnailDataUrl(
+          generated,
+          bundle.states,
+          bundle.provinces,
+          null,
+          mapRecord?.viewStyle ?? "hybrid",
+        )
+      : null;
+    const snapshotId = createSnapshot({
+      mapId: targetGeneratedMapId,
+      title: item.title,
+      year: item.startYear,
+      summary: item.summary,
+      timelineItemId: item.id,
+      previewDataUrl: item.previewImageDataUrl || previewDataUrl,
+    });
+    if (!snapshotId) return;
+    updateItem(item.id, {
+      mapId: targetGeneratedMapId,
+      mapSnapshotId: snapshotId,
+      ...(item.previewImageDataUrl || !previewDataUrl ? {} : { previewImageDataUrl: previewDataUrl }),
+    });
+    openMapSnapshot?.(targetGeneratedMapId, snapshotId);
+  }
+
   const related = item.focusEntryId
     ? relationships.filter(
         (relationship) =>
@@ -45,6 +107,24 @@ export function TimelineDetails({
 
   return (
     <aside className="ws-panel-enter-right absolute bottom-3 left-3 right-3 top-3 z-40 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface-solid)] p-4 shadow-2xl sm:left-auto sm:w-80">
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={async (event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file || !updatePreviewImage) return;
+          try {
+            const url = await compressImageFileToDataUrl(file);
+            updatePreviewImage(url);
+          } catch {
+            // ignore invalid image
+          }
+        }}
+      />
+
       <div className="flex items-start gap-3">
         <span className="mt-1 h-3 w-3 rounded-full" style={{ background: item.color }} />
         <div className="min-w-0 flex-1">
@@ -59,6 +139,87 @@ export function TimelineDetails({
         </div>
         <button type="button" onClick={close} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-faint)] transition hover:bg-[var(--surface-muted)] hover:text-[var(--text)]" aria-label={t("common.close")} title={t("common.close")}><X size={16} /></button>
       </div>
+
+      {/* 预览图片区域 */}
+      {previewSrc ? (
+        <div className="mt-3 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]">
+          <img
+            src={previewSrc}
+            alt={item.title}
+            onClick={() => openLightbox?.(previewSrc, item.title)}
+            style={{ aspectRatio: "16 / 9", cursor: "zoom-in" }}
+            className="w-full object-cover"
+          />
+          {item.source === "entry" && updatePreviewImage ? (
+            <div className="flex items-center justify-between border-t border-[var(--border)] px-2.5 py-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className="inline-flex items-center gap-1 font-semibold text-[var(--text-muted)] hover:text-[var(--text)]"
+              >
+                <ImagePlus size={12} />
+                {t("timeline.replacePreviewImage")}
+              </button>
+              {item.previewImageDataUrl ? (
+                <button
+                  type="button"
+                  onClick={() => updatePreviewImage(null)}
+                  className="text-red-500 hover:underline"
+                >
+                  {t("timeline.removePreviewImage")}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : item.source === "entry" && updatePreviewImage ? (
+        <button
+          type="button"
+          onClick={() => fileRef.current?.click()}
+          className="mt-3 flex h-20 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-muted)] text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text)]"
+        >
+          <ImagePlus size={15} />
+          {t("timeline.addPreviewImage")}
+        </button>
+      ) : null}
+
+      {/* 关联地图快照卡片 / 从事件一键创建快照 */}
+      {boundSnap && item.mapId ? (
+        <div className="mt-3 rounded-xl border border-[var(--border-strong)] bg-[var(--accent-soft)] p-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text)]">
+              <MapIcon size={13} className="text-[var(--accent)]" />
+              {boundMap?.name ?? t("map.worldAtlas")}
+            </span>
+            {warzoneCount > 0 ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-bold text-red-500">
+                <Swords size={10} />
+                {t("map.warzonesCountLabel", { count: warzoneCount })}
+              </span>
+            ) : null}
+          </div>
+          {openMapSnapshot ? (
+            <button
+              type="button"
+              onClick={() => openMapSnapshot(item.mapId!, boundSnap.id)}
+              className="ws-button-primary mt-2 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg text-xs font-semibold"
+            >
+              <ExternalLink size={12} />
+              {t("timeline.openSnapshotOnMap")}
+            </button>
+          ) : null}
+        </div>
+      ) : item.source === "entry" && targetGeneratedMapId ? (
+        <button
+          type="button"
+          onClick={handleCreateSnapshotForEvent}
+          className="ws-button-secondary mt-3 flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-semibold"
+        >
+          <Camera size={13} />
+          {t("timeline.createMapSnapshotForEvent")}
+        </button>
+      ) : null}
+
       <p className="mt-4 text-sm font-semibold">
         {formatWorldYear(item.startYear, locale, yearFormat)}
         {item.endYear !== null ? ` — ${formatWorldYear(item.endYear, locale, yearFormat)}` : ""}

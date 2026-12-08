@@ -28,6 +28,7 @@ import { useRelationshipStore } from "../graph/stores/useRelationshipStore";
 import { useMapStore } from "../map/stores/useMapStore";
 import { useTimelineStore } from "../timeline/stores/useTimelineStore";
 import { useManuscriptStore } from "../manuscript/stores/useManuscriptStore";
+import { getActiveManuscript } from "../manuscript/manuscriptWorlds";
 import type { Manuscript } from "../manuscript/types";
 import { waitForManuscriptStateWrites } from "../manuscript/stores/normalizedManuscriptStateStorage";
 import { useWorldStore } from "../world/stores/useWorldStore";
@@ -298,8 +299,9 @@ export function SettingsPage() {
   const activeWorldId = useWorldRegistryStore((state) => state.activeWorldId);
   const profileStatus = profileSave.worldId === activeWorldId ? profileSave.status : "idle";
   const manuscripts = useManuscriptStore((state) => state.manuscripts);
+  const activeManuscriptId = useManuscriptStore((state) => state.activeManuscriptId);
   const activeManuscriptByWorld = useManuscriptStore((state) => state.activeManuscriptByWorld);
-  const activeManuscript = manuscripts.find((item) => item.id === activeManuscriptByWorld[activeWorldId]) ?? manuscripts[0] ?? null;
+  const activeManuscript = getActiveManuscript(manuscripts, activeManuscriptId, activeManuscriptByWorld, activeWorldId);
   const entryCount = useEntryStore((state) => state.entries.length);
   const relationshipCount = useRelationshipStore(
     (state) => state.relationships.length,

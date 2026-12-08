@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, m } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useNavigate } from "react-router-dom";
@@ -187,7 +187,7 @@ export function IdleFrontispiece() {
   }, [dismiss, quotes.length, visible]);
 
   const quote = quotes[((index % quotes.length) + quotes.length) % quotes.length];
-  return visible ? <motion.div
+  return visible ? <m.div
     role="dialog"
     aria-modal="true"
     aria-label={locale === "zh-CN" ? "扉页" : "Frontispiece"}
@@ -198,7 +198,7 @@ export function IdleFrontispiece() {
   >
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-60 [background-image:radial-gradient(circle_at_50%_42%,var(--accent-soft),transparent_42%)]" />
     <AnimatePresence mode="wait" initial={false}>
-      <motion.figure
+      <m.figure
         key={`${locale}-${index}`}
         className="opening-quote-shared frontispiece-quote-owner relative max-w-3xl"
         initial={{ opacity: 0, y: 10, filter: "blur(5px)" }}
@@ -209,7 +209,7 @@ export function IdleFrontispiece() {
         <blockquote ref={quoteSourceRef} data-frontispiece-quote-source className="ws-display text-balance text-3xl font-medium leading-relaxed sm:text-5xl">{quote.text}</blockquote>
         {quote.translation ? <p className="mt-5 text-sm leading-7 text-[var(--text-muted)]">{quote.translation}</p> : null}
         <figcaption className="mt-6 text-[10px] uppercase tracking-[.2em] text-[var(--text-faint)]">{quote.source}</figcaption>
-      </motion.figure>
+      </m.figure>
     </AnimatePresence>
-  </motion.div> : null;
+  </m.div> : null;
 }

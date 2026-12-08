@@ -1,6 +1,7 @@
 import { ChevronRight, Copy, Link2, MapPin, Route, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useShallow } from "zustand/react/shallow";
 
 import { useI18n } from "../../../shared/i18n";
 import { useSoftDialog } from "../../../shared/components/softDialogContext";
@@ -25,9 +26,15 @@ export function MapMarkerPanel({
   const { t } = useI18n();
   const dialog = useSoftDialog();
   const navigate = useNavigate();
-  const store = useMapStore();
+  const { layers, markers, connections } = useMapStore(
+    useShallow((state) => ({
+      layers: state.layers,
+      markers: state.markers,
+      connections: state.connections,
+    })),
+  );
   const entries = useEntryStore((state) => state.entries);
-  const selected = store.markers.find((marker) => marker.id === selectedId) ?? null;
+  const selected = markers.find((marker) => marker.id === selectedId) ?? null;
   const [connectionTarget, setConnectionTarget] = useState("");
   const [connectionType, setConnectionType] = useState<ConnectionType>("Road");
 
@@ -45,9 +52,9 @@ export function MapMarkerPanel({
 
   const marker = selected;
 
-  const mapLayers = store.layers.filter((layer) => layer.mapId === marker.mapId);
-  const mapMarkers = store.markers.filter((item) => item.mapId === marker.mapId);
-  const mapConnections = store.connections.filter((connection) => connection.mapId === marker.mapId);
+  const mapLayers = layers.filter((layer) => layer.mapId === marker.mapId);
+  const mapMarkers = markers.filter((item) => item.mapId === marker.mapId);
+  const mapConnections = connections.filter((connection) => connection.mapId === marker.mapId);
   const selectedConnections = mapConnections.filter(
     (connection) => connection.fromMarkerId === selected.id || connection.toMarkerId === selected.id,
   );
@@ -56,8 +63,8 @@ export function MapMarkerPanel({
     : "";
 
   /** 更新当前选中标记的局部字段。 */
-  function update(patch: Parameters<typeof store.updateMarker>[1]) {
-    store.updateMarker(marker.id, patch);
+  function update(patch: Parameters<ReturnType<typeof useMapStore.getState>["updateMarker"]>[1]) {
+    useMapStore.getState().updateMarker(marker.id, patch);
   }
 
   /** 切换指定词条与当前标记的关联状态。 */
@@ -72,7 +79,7 @@ export function MapMarkerPanel({
   /** 在当前标记与目标标记之间创建一条指定类型的连线。 */
   function connectMarkers() {
     if (!validConnectionTarget) return;
-    store.addConnection({
+    useMapStore.getState().addConnection({
       mapId: marker.mapId,
       fromMarkerId: marker.id,
       toMarkerId: validConnectionTarget,
@@ -86,7 +93,7 @@ export function MapMarkerPanel({
 
   /** 在偏移位置复制当前选中标记及其关联属性。 */
   function duplicateMarker() {
-    store.addMarker({
+    useMapStore.getState().addMarker({
       mapId: marker.mapId,
       layerId: marker.layerId,
       title: `${marker.title} ${t("entries.copySuffix")}`,
@@ -118,12 +125,12 @@ export function MapMarkerPanel({
         </details>
         <details className="rounded-xl border border-[var(--border)] p-3">
           <summary className="cursor-pointer text-xs font-bold uppercase tracking-[.12em] text-[var(--text-faint)]">{t("map.connections", { count: selectedConnections.length })}</summary>
-          <div className="mt-3 space-y-2"><SelectMenu value={validConnectionTarget} onChange={setConnectionTarget} ariaLabel={t("map.connectMarker")} className="h-10 w-full" buttonClassName="px-2 text-xs" options={[{ value: "", label: t("map.connectMarker") }, ...mapMarkers.filter((marker) => marker.id !== selected.id).map((marker) => ({ value: marker.id, label: marker.title }))]} /><div className="flex gap-2"><SelectMenu value={connectionType} onChange={(value) => setConnectionType(value as ConnectionType)} ariaLabel={t("map.connections", { count: selectedConnections.length })} className="h-10 min-w-0 flex-1" buttonClassName="px-2 text-xs" options={MAP_CONNECTION_TYPES.map((type) => ({ value: type, label: t(`map.connection.${type}`) }))} /><button type="button" onClick={connectMarkers} disabled={!validConnectionTarget} className="ws-button-primary flex h-10 w-10 items-center justify-center rounded-xl" aria-label={t("map.connectMarker")} title={t("map.connectMarker")}><Link2 size={15} /></button></div>{selectedConnections.map((connection) => { const otherId = connection.fromMarkerId === selected.id ? connection.toMarkerId : connection.fromMarkerId; const otherName = mapMarkers.find((marker) => marker.id === otherId)?.title ?? ""; return <div key={connection.id} className="flex items-center gap-2 rounded-lg bg-[var(--surface-muted)] p-2 text-xs"><Route size={14} /><span className="flex-1 truncate">{t(`map.connection.${connection.type}`)} · {otherName}</span><button type="button" onClick={() => store.deleteConnection(connection.id)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-red-500 transition hover:bg-red-500/10" aria-label={t("canvas.removeConnection", { name: otherName })} title={t("canvas.removeConnection", { name: otherName })}><X size={13} /></button></div>; })}</div>
+          <div className="mt-3 space-y-2"><SelectMenu value={validConnectionTarget} onChange={setConnectionTarget} ariaLabel={t("map.connectMarker")} className="h-10 w-full" buttonClassName="px-2 text-xs" options={[{ value: "", label: t("map.connectMarker") }, ...mapMarkers.filter((marker) => marker.id !== selected.id).map((marker) => ({ value: marker.id, label: marker.title }))]} /><div className="flex gap-2"><SelectMenu value={connectionType} onChange={(value) => setConnectionType(value as ConnectionType)} ariaLabel={t("map.connections", { count: selectedConnections.length })} className="h-10 min-w-0 flex-1" buttonClassName="px-2 text-xs" options={MAP_CONNECTION_TYPES.map((type) => ({ value: type, label: t(`map.connection.${type}`) }))} /><button type="button" onClick={connectMarkers} disabled={!validConnectionTarget} className="ws-button-primary flex h-10 w-10 items-center justify-center rounded-xl" aria-label={t("map.connectMarker")} title={t("map.connectMarker")}><Link2 size={15} /></button></div>{selectedConnections.map((connection) => { const otherId = connection.fromMarkerId === selected.id ? connection.toMarkerId : connection.fromMarkerId; const otherName = mapMarkers.find((marker) => marker.id === otherId)?.title ?? ""; return <div key={connection.id} className="flex items-center gap-2 rounded-lg bg-[var(--surface-muted)] p-2 text-xs"><Route size={14} /><span className="flex-1 truncate">{t(`map.connection.${connection.type}`)} · {otherName}</span><button type="button" onClick={() => useMapStore.getState().deleteConnection(connection.id)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-red-500 transition hover:bg-red-500/10" aria-label={t("canvas.removeConnection", { name: otherName })} title={t("canvas.removeConnection", { name: otherName })}><X size={13} /></button></div>; })}</div>
         </details>
         <div><span className="mb-2 block text-[10px] font-bold uppercase text-[var(--text-faint)]">{t("map.style")}</span><div className="flex items-center gap-2">{MAP_COLORS.map((color) => <button key={color} type="button" onClick={() => update({ color })} className={`h-7 w-7 rounded-full ${selected.color === color ? "ring-2 ring-[var(--text)] ring-offset-2 ring-offset-[var(--surface-solid)]" : ""}`} style={{ background: color }} aria-label={color} />)}<SelectMenu value={selected.size} onChange={(value) => update({ size: value as "Small" | "Medium" | "Large" })} ariaLabel={t("map.style")} className="ml-auto h-9 w-28" buttonClassName="px-2 text-xs" options={["Small", "Medium", "Large"].map((value) => ({ value, label: t(`map.${value.toLowerCase()}`) }))} /></div></div>
         <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={duplicateMarker} className="ws-button-secondary flex h-10 items-center justify-center gap-1.5 rounded-full text-xs font-semibold"><Copy size={13} />{t("map.duplicateMarker")}</button>
-          <button type="button" onClick={() => void dialog.confirm({ message: t("map.deleteMarkerConfirm", { title: selected.title }), danger: true, confirmLabel: t("common.delete") }).then((confirmed) => { if (confirmed) { store.deleteMarker(selected.id); clearSelection(); } })} className="flex h-10 items-center justify-center gap-1.5 rounded-full bg-red-500/10 text-xs font-semibold text-red-500"><Trash2 size={14} />{t("map.deleteMarker")}</button>
+          <button type="button" onClick={() => void dialog.confirm({ message: t("map.deleteMarkerConfirm", { title: selected.title }), danger: true, confirmLabel: t("common.delete") }).then((confirmed) => { if (confirmed) { useMapStore.getState().deleteMarker(selected.id); clearSelection(); } })} className="flex h-10 items-center justify-center gap-1.5 rounded-full bg-red-500/10 text-xs font-semibold text-red-500"><Trash2 size={14} />{t("map.deleteMarker")}</button>
         </div>
       </div>
     </aside>

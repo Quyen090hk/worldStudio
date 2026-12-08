@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
-import { normalizedEntryStateStorage } from "./normalizedEntryStateStorage";
+import { persist } from "zustand/middleware";
+import { entryPersistStorage } from "./normalizedEntryStateStorage";
 import type { Entry, EntryInput, EntryRevision } from "../types";
 
 type EntryDrawerMode = "create" | "edit";
@@ -214,7 +214,7 @@ export const useEntryStore = create<EntryStore>()(
     }),
     {
       name: "world-studio.entries.v1",
-      storage: createJSONStorage(() => normalizedEntryStateStorage),
+      storage: entryPersistStorage,
       partialize: (state) => ({
         entries: state.entries,
         revisions: state.revisions,

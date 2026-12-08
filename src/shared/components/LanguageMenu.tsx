@@ -1,5 +1,5 @@
 import { Languages } from "lucide-react";
-import { motion } from "motion/react";
+import { m } from "motion/react";
 
 import { useI18n } from "../i18n";
 
@@ -15,7 +15,7 @@ export function LanguageMenu({ compact = false }: { compact?: boolean }) {
   const currentLabel = locale === "zh-CN" ? "中文" : "English";
 
   return (
-    <motion.button
+    <m.button
       type="button"
       onClick={() => setLocale(nextLocale)}
       className={`flex items-center rounded-[var(--radius-control)] border font-semibold text-[var(--text-muted)] transition-colors hover:border-[var(--border)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)] ${compact ? "h-10 w-10 shrink-0 justify-center border-transparent text-xs" : "h-10 w-full gap-3 border-[var(--border)] px-3 text-sm"}`}
@@ -25,16 +25,16 @@ export function LanguageMenu({ compact = false }: { compact?: boolean }) {
       {!compact ? <Languages size={18} strokeWidth={1.65} className="shrink-0" /> : null}
       {!compact ? <span className="min-w-0 flex-1 text-left">{t("topbar.language")}</span> : null}
       {compact ? (
-        <motion.span
+        <m.span
           className="flex h-5 w-5 items-center justify-center"
           initial={false}
           animate={{ rotate: locale === "zh-CN" ? 180 : 0 }}
           transition={{ duration: .22, ease: [0.22, 1, 0.36, 1] }}
         >
           <Languages size={17} strokeWidth={1.65} />
-        </motion.span>
+        </m.span>
       ) : (
-        <motion.span
+        <m.span
           key={locale}
           className="flex h-5 w-8 items-center justify-center whitespace-nowrap"
           initial={{ opacity: 0, rotate: -90 }}
@@ -42,8 +42,8 @@ export function LanguageMenu({ compact = false }: { compact?: boolean }) {
           transition={{ duration: .22, ease: [0.22, 1, 0.36, 1] }}
         >
           {current}
-        </motion.span>
+        </m.span>
       )}
-    </motion.button>
+    </m.button>
   );
 }

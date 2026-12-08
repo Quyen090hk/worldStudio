@@ -4,6 +4,8 @@ import { useI18n } from "../../../shared/i18n";
 import { useSoftDialog } from "../../../shared/components/softDialogContext";
 import { MAX_BACKUP_FILE_BYTES } from "../../settings/workspaceBackup";
 import { createMultiWorldBackup, parseMultiWorldBackup, restoreMultiWorldBackup, type MultiWorldBackup, type MultiWorldImportMode } from "../multiWorldBackup";
+import { useManuscriptStore } from "../../manuscript/stores/useManuscriptStore";
+import { getManuscriptWorldIds } from "../../manuscript/manuscriptWorlds";
 import { useWorldRegistryStore } from "../stores/useWorldRegistryStore";
 import { deleteWorld, duplicateWorld, setWorldArchived, switchWorld } from "../worldWorkspace";
 
@@ -13,6 +15,7 @@ export function WorldManagementPanel() {
   const dialog = useSoftDialog();
   const worlds = useWorldRegistryStore((state) => state.worlds);
   const activeId = useWorldRegistryStore((state) => state.activeWorldId);
+  const manuscripts = useManuscriptStore((state) => state.manuscripts);
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
@@ -98,16 +101,23 @@ export function WorldManagementPanel() {
         <label className="ws-input flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl px-3"><Search size={15} className="text-[var(--text-faint)]" /><input value={query} aria-label={t("worlds.search")} onChange={(event) => setQuery(event.target.value)} placeholder={t("worlds.search")} className="min-w-0 flex-1 bg-transparent text-sm outline-none" /></label>
         <button type="button" aria-pressed={showArchived} onClick={() => setShowArchived((value) => !value)} className={`h-10 rounded-xl px-4 text-xs font-semibold ${showArchived ? "bg-[var(--accent-soft)] text-[var(--accent-strong)]" : "border border-[var(--border)] text-[var(--text-muted)]"}`}>{t("worlds.showArchived")}</button>
       </div>
-      <div className="mt-4 divide-y divide-[var(--border)] border-y border-[var(--border)]">{visibleWorlds.map((world) => (
+      <div className="mt-4 divide-y divide-[var(--border)] border-y border-[var(--border)]">{visibleWorlds.map((world) => {
+        const referencingManuscripts = manuscripts.filter((item) => getManuscriptWorldIds(item).includes(world.id));
+        return (
         <div key={world.id} className={`flex flex-wrap items-center gap-2 px-2 py-3 transition-colors hover:bg-[var(--surface-muted)] ${world.archived ? "opacity-60" : ""}`}>
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] font-semibold text-[var(--accent-strong)]">{world.name.trim().slice(0, 1).toLocaleUpperCase() || "·"}</span>
           <button type="button" disabled={busy || world.id === activeId || world.archived} onClick={() => void run(() => switchWorld(world.id))} className="min-w-0 basis-48 flex-1 text-left disabled:cursor-default"><b className="block truncate text-sm">{world.name}</b><span className="mt-1 block truncate text-xs text-[var(--text-faint)]">{world.archived ? t("worlds.archived") : world.description || t("worlds.noDescription")}</span></button>
+          {referencingManuscripts.map((manuscript) => (
+            <span key={manuscript.id} className="rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+              {manuscript.title}
+            </span>
+          ))}
           {world.id === activeId ? <span className="rounded-full bg-[var(--accent-soft)] px-3 py-1 text-[10px] font-semibold text-[var(--accent)]">{t("worlds.current")}</span> : null}
           <button type="button" disabled={busy} onClick={() => void run(() => duplicateWorld(world.id, t("worlds.copySuffix")))} className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-[var(--surface-solid)]" aria-label={t("worlds.duplicateWorld", { name: world.name })}><Copy size={14} /></button>
           <button type="button" disabled={busy || world.id === activeId} onClick={() => void run(() => setWorldArchived(world.id, !world.archived))} className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-[var(--surface-solid)] disabled:opacity-30" aria-label={world.archived ? t("worlds.restoreWorld", { name: world.name }) : t("worlds.archiveWorld", { name: world.name })}>{world.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}</button>
           <button type="button" disabled={busy} onClick={() => void remove(world.id, world.name)} className="ws-danger-button flex h-9 w-9 items-center justify-center rounded-full border-0 disabled:opacity-30" aria-label={t("worlds.deleteWorld", { name: world.name })}><Trash2 size={15} /></button>
         </div>
-      ))}{!visibleWorlds.length ? <p className="py-8 text-center text-sm text-[var(--text-faint)]">{t("worlds.noMatches")}</p> : null}</div>
+      );})}{!visibleWorlds.length ? <p className="py-8 text-center text-sm text-[var(--text-faint)]">{t("worlds.noMatches")}</p> : null}</div>
     </section>
   );
 }

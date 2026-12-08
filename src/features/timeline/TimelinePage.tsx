@@ -8,7 +8,11 @@ import {
 } from "react";
 import {
   CalendarRange,
+  ExternalLink,
+  Image as ImageIcon,
+  LayoutGrid,
   List,
+  Map as MapIcon,
   Maximize2,
   Plus,
   Search,
@@ -41,6 +45,10 @@ import { TimelineControls } from "./components/TimelineControls";
 import { TimelineComposer } from "./components/TimelineComposer";
 import { EraComposer } from "./components/EraComposer";
 import { TimelineDetails } from "./components/TimelineDetails";
+import { TimelineGalleryView } from "./components/TimelineGalleryView";
+import { TimelineStagePreview } from "./components/TimelineStagePreview";
+import { compressImageFileToDataUrl } from "./utils/previewImage";
+import { useMapStore } from "../map/stores/useMapStore";
 import {
   removeTimelineEraWithUndo,
   removeTimelineItemWithUndo,
@@ -122,7 +130,16 @@ export function TimelinePage() {
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [eraComposerOpen, setEraComposerOpen] = useState(false);
   const [editingEraId, setEditingEraId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<"timeline" | "list">("timeline");
+  const [viewMode, setViewMode] = useState<"timeline" | "gallery" | "list">("timeline");
+  const [stagePreviewOpen, setStagePreviewOpen] = useState(false);
+  const [hoveredPreviewId, setHoveredPreviewId] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; title: string } | null>(null);
+  const uploadPreviewTargetRef = useRef<string | null>(null);
+  const previewFileInputRef = useRef<HTMLInputElement>(null);
+  const maps = useMapStore((state) => state.maps);
+  const snapshots = useMapStore((state) => state.snapshots);
+  const clearTimelineBinding = useMapStore((state) => state.clearTimelineBinding);
+  const snapById = useMemo(() => new Map(snapshots.map((s) => [s.id, s])), [snapshots]);
   const [draggingItem, setDraggingItem] = useState<{
     id: string;
     startX: number;
@@ -489,8 +506,47 @@ export function TimelinePage() {
     );
   }
 
+  const hasVisualSnapshots = useMemo(
+    () =>
+      filteredItems.some((item) => {
+        const snap = item.mapSnapshotId ? snapById.get(item.mapSnapshotId) : undefined;
+        return Boolean(item.previewImageDataUrl || snap?.previewDataUrl || snap);
+      }),
+    [filteredItems, snapById],
+  );
+
+  /** 触发指定时间线事件条目的本地预览图上传选择器。 */
+  function triggerPreviewUpload(itemId: string) {
+    uploadPreviewTargetRef.current = itemId;
+    previewFileInputRef.current?.click();
+  }
+
+  /** 跳转到地图编辑器并自动定位至该时间轴事件绑定的历史快照。 */
+  function openMapSnapshot(mapId: string, snapshotId: string) {
+    navigate(`/map?map=${encodeURIComponent(mapId)}&snapshot=${encodeURIComponent(snapshotId)}`);
+  }
+
   return (
     <MotionPage className="space-y-3">
+      <input
+        ref={previewFileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={async (event) => {
+          const file = event.target.files?.[0];
+          const targetId = uploadPreviewTargetRef.current;
+          event.target.value = "";
+          uploadPreviewTargetRef.current = null;
+          if (!file || !targetId) return;
+          try {
+            const url = await compressImageFileToDataUrl(file);
+            updateItem(targetId, { previewImageDataUrl: url });
+          } catch {
+            // ignore invalid image
+          }
+        }}
+      />
       <h1 className="sr-only">{t("nav.timeline")}</h1>
       <div className="ws-workbench">
         <div className="flex flex-wrap items-center gap-2 ws-workbench-meta">
@@ -505,7 +561,7 @@ export function TimelinePage() {
       </div>
 
       <section className="ws-viewport h-[72dvh] min-h-[30rem] lg:h-[calc(100vh-8.5rem)] lg:min-h-[620px]">
-        <div className="absolute left-3 right-3 top-3 z-30 flex items-center gap-2">
+        <div className="absolute left-3 right-3 top-3 z-30 flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setControlsOpen((open) => !open)}
@@ -516,7 +572,10 @@ export function TimelinePage() {
           >
             <CalendarRange size={15} />
           </button>
-          <label className="ws-floating-control flex h-9 min-w-0 flex-1 items-center gap-2 px-3 sm:max-w-60">
+          <label
+            style={{ minWidth: "7.5rem" }}
+            className="ws-floating-control flex h-9 min-w-0 flex-1 items-center gap-2 px-3 sm:max-w-60"
+          >
             <Search size={14} />
             <input
               value={query}
@@ -541,6 +600,7 @@ export function TimelinePage() {
             <div className="ws-floating-control inline-flex items-center p-0.5">
               {([
                 { id: "timeline" as const, label: t("timeline.viewTimeline"), icon: CalendarRange },
+                { id: "gallery" as const, label: t("timeline.viewGallery"), icon: LayoutGrid },
                 { id: "list" as const, label: t("timeline.viewList"), icon: List },
               ]).map((mode) => {
                 const active = viewMode === mode.id;
@@ -567,6 +627,16 @@ export function TimelinePage() {
               })}
             </div>
           </LayoutGroup>
+          <button
+            type="button"
+            onClick={() => setStagePreviewOpen((open) => !open)}
+            aria-pressed={stagePreviewOpen}
+            className={`ws-floating-control flex h-9 items-center gap-1.5 px-2.5 text-xs font-semibold ${stagePreviewOpen || hasVisualSnapshots ? "text-[var(--text)]" : "text-[var(--text-muted)]"}`}
+            title={t("timeline.stagePreviewToggle")}
+          >
+            <ImageIcon size={14} />
+            <span className="hidden md:inline">{t("timeline.stagePreviewToggle")}</span>
+          </button>
           <details className="group relative">
             <summary className="ws-button-primary flex h-9 cursor-pointer list-none items-center gap-2 rounded-xl px-3 text-xs font-semibold">
               <Plus size={14} />
@@ -616,7 +686,31 @@ export function TimelinePage() {
           />
         ) : null}
 
-        {viewMode === "list" ? (
+        {viewMode === "gallery" ? (
+          <div className="absolute inset-0 overflow-y-auto px-4 pb-10 pt-16 sm:px-6">
+            <TimelineGalleryView
+              items={filteredItems}
+              eras={eras}
+              yearFormat={yearFormat}
+              maps={maps}
+              snapshots={snapshots}
+              selectedId={selectedId}
+              onSelect={(id) => {
+                setSelectedId(id);
+                setComposerOpen(false);
+                setEraComposerOpen(false);
+              }}
+              onEdit={(id) => {
+                setEditingItemId(id);
+                setComposerOpen(true);
+                setEraComposerOpen(false);
+              }}
+              onOpenMapSnapshot={openMapSnapshot}
+              onUploadPreview={triggerPreviewUpload}
+              onPreviewLightbox={(src, title) => setLightbox({ src, title })}
+            />
+          </div>
+        ) : viewMode === "list" ? (
           <div className="absolute inset-0 overflow-y-auto px-4 pb-10 pt-16 sm:px-6">
             {listGroups.length === 0 ? (
               <div className="ws-empty-state flex min-h-[18rem] flex-col items-center justify-center">
@@ -639,30 +733,65 @@ export function TimelinePage() {
                       <span className="ml-auto text-xs tabular-nums text-[var(--text-faint)]">{group.items.length}</span>
                     </div>
                     <div className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface-solid)]">
-                      {group.items.map((item) => (
-                        <button
+                      {group.items.map((item) => {
+                        const snap = item.mapSnapshotId ? snapById.get(item.mapSnapshotId) : undefined;
+                        const thumbSrc = item.previewImageDataUrl || snap?.previewDataUrl || null;
+                        return (
+                        <div
                           key={item.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedId(item.id);
-                            setComposerOpen(false);
-                            setEraComposerOpen(false);
-                          }}
-                          className={`flex w-full items-start gap-3 px-4 py-3 text-left transition hover:bg-[var(--surface-muted)] ${selectedId === item.id ? "bg-[var(--accent-soft)]" : ""}`}
+                          className={`flex items-start gap-3 px-4 py-3 transition hover:bg-[var(--surface-muted)] ${selectedId === item.id ? "bg-[var(--accent-soft)]" : ""}`}
                         >
-                          <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: item.color }} />
+                          {thumbSrc ? (
+                            <button
+                              type="button"
+                              onClick={() => setLightbox({ src: thumbSrc, title: item.title })}
+                              style={{ cursor: "zoom-in" }}
+                              aria-label={item.title}
+                              className="shrink-0 overflow-hidden rounded-lg border border-[var(--border)]"
+                            >
+                              <img
+                                src={thumbSrc}
+                                alt={item.title}
+                                className="h-12 w-20 object-cover"
+                              />
+                            </button>
+                          ) : null}
                           <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-semibold text-sm text-[var(--text)]">{item.title}</span>
-                              <span className="text-xs tabular-nums text-[var(--text-faint)]">
-                                {formatWorldYear(item.startYear, locale, yearFormat)}
-                                {item.endYear !== null ? ` – ${formatWorldYear(item.endYear, locale, yearFormat)}` : ""}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedId(item.id);
+                                setComposerOpen(false);
+                                setEraComposerOpen(false);
+                              }}
+                              className="flex w-full items-start gap-3 text-left"
+                            >
+                              <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: item.color }} />
+                              <span className="min-w-0 flex-1">
+                                <span className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="font-semibold text-sm text-[var(--text)]">{item.title}</span>
+                                  <span className="text-xs tabular-nums text-[var(--text-faint)]">
+                                    {formatWorldYear(item.startYear, locale, yearFormat)}
+                                    {item.endYear !== null ? ` – ${formatWorldYear(item.endYear, locale, yearFormat)}` : ""}
+                                  </span>
+                                </span>
+                                {item.summary ? <span className="mt-1 block line-clamp-2 text-xs text-[var(--text-muted)]">{item.summary}</span> : null}
                               </span>
-                            </div>
-                            {item.summary ? <p className="mt-1 line-clamp-2 text-xs text-[var(--text-muted)]">{item.summary}</p> : null}
+                            </button>
+                            {snap && item.mapId ? (
+                              <button
+                                type="button"
+                                onClick={() => openMapSnapshot(item.mapId!, snap.id)}
+                                className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--accent-strong)]"
+                              >
+                                <ExternalLink size={10} />
+                                {t("timeline.openSnapshotOnMap")}
+                              </button>
+                            ) : null}
                           </div>
-                        </button>
-                      ))}
+                        </div>
+                        );
+                      })}
                     </div>
                   </div>
                 ))}
@@ -778,10 +907,19 @@ export function TimelinePage() {
                   const rangeWidth =
                     end === null ? 0 : Math.max(12, end - left);
                   const draggable = item.source === "entry";
+                  const snap = item.mapSnapshotId ? snapById.get(item.mapSnapshotId) : undefined;
+                  const thumbSrc = item.previewImageDataUrl || snap?.previewDataUrl || null;
+                  const hasMapSnap = Boolean(snap);
                   return (
                     <button
                       key={item.id}
                       type="button"
+                      onMouseEnter={() => {
+                        if (thumbSrc) setHoveredPreviewId(item.id);
+                      }}
+                      onMouseLeave={() => {
+                        if (hoveredPreviewId === item.id) setHoveredPreviewId(null);
+                      }}
                       onPointerDown={(event) => startItemDrag(event, item)}
                       onPointerMove={moveItemDrag}
                       onPointerUp={(event) => endItemDrag(event, item)}
@@ -806,12 +944,12 @@ export function TimelinePage() {
                         setComposerOpen(false);
                         setEraComposerOpen(false);
                       }}
-                      className={`absolute z-10 flex items-center overflow-hidden rounded-md border px-2 text-left text-[10px] shadow-sm transition hover:z-20 hover:brightness-105 ${item.importance >= 4 ? "font-semibold" : "font-medium"} ${selectedId === item.id ? "ring-2 ring-[var(--text)]/40" : ""}`}
+                      className={`absolute z-10 flex items-center gap-1.5 overflow-hidden rounded-md border px-2 text-left text-[10px] shadow-sm transition hover:z-20 hover:brightness-105 ${item.importance >= 4 ? "font-semibold" : "font-medium"} ${selectedId === item.id ? "ring-2 ring-[var(--text)]/40" : ""}`}
                       style={{
                         left: end === null ? left - 5 : left,
                         top: 10 + item.track * 34,
-                        width: end === null ? 126 : rangeWidth,
-                        maxWidth: end === null ? 126 : undefined,
+                        width: end === null ? 148 : Math.max(rangeWidth, thumbSrc ? 54 : rangeWidth),
+                        maxWidth: end === null ? 148 : undefined,
                         height: 23 + item.importance,
                         background: `color-mix(in srgb, ${item.color} 24%, var(--surface-solid))`,
                         borderColor: item.color,
@@ -823,6 +961,11 @@ export function TimelinePage() {
                       }}
                       title={`${item.title} · ${formatWorldYear(displayStart, locale, yearFormat)}${draggable ? ` · ${t("timeline.dragHint")}` : ""}`}
                     >
+                      {thumbSrc ? (
+                        <img src={thumbSrc} alt="" className="h-4 w-6 shrink-0 rounded-sm object-cover" />
+                      ) : hasMapSnap ? (
+                        <MapIcon size={11} className="shrink-0 text-[var(--accent)]" />
+                      ) : null}
                       <span className="truncate">{item.title}</span>
                     </button>
                   );
@@ -1029,19 +1172,83 @@ export function TimelinePage() {
                 setComposerOpen(true);
                 setEraComposerOpen(false);
               } : undefined}
-              deleteItem={(id) => removeTimelineItemWithUndo(id, selected.title)}
+              deleteItem={(id) => {
+                clearTimelineBinding(id);
+                removeTimelineItemWithUndo(id, selected.title);
+              }}
+              updatePreviewImage={selected.source === "entry" ? (dataUrl) => updateItem(selected.id, { previewImageDataUrl: dataUrl }) : undefined}
+              openMapSnapshot={openMapSnapshot}
+              openLightbox={(src, title) => setLightbox({ src, title })}
               close={() => setSelectedId(null)}
               openEntry={() =>
                 selected.entryId && navigate(`/entries/${selected.entryId}`)
               }
               openGraph={() =>
-                selected.focusEntryId &&
-                navigate(`/graph?mode=local&focus=${selected.focusEntryId}`)
+                selected.focusEntryId
+                  ? navigate(`/graph?mode=local&focus=${selected.focusEntryId}&year=${encodeURIComponent(String(selected.startYear))}`)
+                  : navigate(`/graph?year=${encodeURIComponent(String(selected.startYear))}`)
               }
             />
           </motion.div>
         ) : null}
+        {/* 悬停缩略图浮层预览 */}
+        {viewMode === "timeline" && hoveredPreviewId ? (() => {
+          const item = filteredItems.find((i) => i.id === hoveredPreviewId);
+          const snap = item?.mapSnapshotId ? snapById.get(item.mapSnapshotId) : undefined;
+          const src = item?.previewImageDataUrl || snap?.previewDataUrl || null;
+          if (!item || !src) return null;
+          return (
+            <div className="pointer-events-none absolute bottom-16 left-4 z-30 w-60 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--surface-solid)] shadow-2xl">
+              <img src={src} alt={item.title} className="w-full object-cover" style={{ aspectRatio: "16 / 9" }} />
+              <div className="p-2 text-xs">
+                <p className="truncate font-bold text-[var(--text)]">{item.title}</p>
+                <p className="text-xs text-[var(--text-faint)]">
+                  {formatWorldYear(item.startYear, locale, yearFormat)}
+                </p>
+              </div>
+            </div>
+          );
+        })() : null}
       </section>
+
+      {stagePreviewOpen ? (
+        <TimelineStagePreview
+          items={filteredItems}
+          selectedId={selectedId}
+          yearFormat={yearFormat}
+          maps={maps}
+          snapshots={snapshots}
+          onSelectItem={(item) => {
+            setSelectedId(item.id);
+            if (item.startYear < windowStart || item.startYear > windowEnd) {
+              updateViewport({ ...viewport, centerYear: item.startYear }, true);
+            }
+          }}
+          onOpenMapSnapshot={openMapSnapshot}
+          onClose={() => setStagePreviewOpen(false)}
+        />
+      ) : null}
+
+      {lightbox ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+          onClick={() => setLightbox(null)}
+        >
+          <div
+            style={{ maxHeight: "90vh" }}
+            className="relative max-w-4xl overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-solid)] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img src={lightbox.src} alt={lightbox.title} style={{ maxHeight: "80vh" }} className="w-auto object-contain" />
+            <div className="flex items-center justify-between px-4 py-2.5 text-sm font-semibold">
+              <span>{lightbox.title}</span>
+              <button type="button" onClick={() => setLightbox(null)} className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-[var(--surface-muted)]">
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </MotionPage>
   );
 }

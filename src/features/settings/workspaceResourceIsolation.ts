@@ -85,6 +85,25 @@ export function isolateWorkspaceResources(
   data.atlas.markers = data.atlas.markers.map((marker) => ({ ...marker, mapId: mapId(marker.mapId) }));
   data.atlas.connections = data.atlas.connections.map((connection) => ({ ...connection, mapId: mapId(connection.mapId) }));
   data.atlas.images = data.atlas.images.map((image) => ({ ...image, mapId: mapId(image.mapId) }));
+  if (data.atlas.generatedMaps) {
+    data.atlas.generatedMaps = Object.fromEntries(
+      Object.entries(data.atlas.generatedMaps).map(([id, value]) => [mapId(id), value]),
+    );
+  }
+  if (data.atlas.snapshots) {
+    data.atlas.snapshots = data.atlas.snapshots.map((snapshot) => ({
+      ...snapshot,
+      mapId: mapId(snapshot.mapId),
+    }));
+  }
+  if (data.atlas.activeSnapshotByMap) {
+    data.atlas.activeSnapshotByMap = Object.fromEntries(
+      Object.entries(data.atlas.activeSnapshotByMap).map(([id, value]) => [mapId(id), value]),
+    );
+  }
+  data.timeline.items = data.timeline.items.map((item) =>
+    item.mapId ? { ...item, mapId: mapId(item.mapId) } : item,
+  );
 
   data.assetLibrary.items = data.assetLibrary.items.map((asset) => ({ ...asset, id: assetId(asset.id) }));
   data.assetLibrary.files = data.assetLibrary.files.map((file) => ({ ...file, assetId: assetId(file.assetId) }));

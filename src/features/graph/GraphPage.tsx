@@ -19,6 +19,7 @@ import {
   EyeOff,
   Focus,
   GitBranch,
+  MapPin,
   Maximize2,
   Network,
   Plus,
@@ -26,11 +27,13 @@ import {
   Route,
   Search,
   Settings2,
+  Swords,
   Trash2,
   X,
 } from "lucide-react";
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useShallow } from "zustand/react/shallow";
 import { MotionPage } from "../../shared/components/MotionPage";
 import { SelectMenu } from "../../shared/components/SelectMenu";
 import { useI18n } from "../../shared/i18n";
@@ -63,6 +66,7 @@ import type {
   RelationshipType,
 } from "./types";
 import { removeRelationshipWithUndo } from "../../shared/undo/workspaceUndoActions";
+import { useMapStore } from "../map/stores/useMapStore";
 
 cytoscape.use(fcose);
 
@@ -223,6 +227,11 @@ export function GraphPage() {
   const [searchParams] = useSearchParams();
   const requestedFocusId = searchParams.get("focus");
   const requestedMode = searchParams.get("mode");
+  const requestedYear = searchParams.get("year");
+  const validRequestedYear =
+    requestedYear !== null && requestedYear.trim() !== "" && Number.isFinite(Number(requestedYear))
+      ? requestedYear.trim()
+      : "";
   const initialFocusId =
     requestedFocusId && entries.some((entry) => entry.id === requestedFocusId)
       ? requestedFocusId
@@ -239,7 +248,7 @@ export function GraphPage() {
   >(null);
   const [depth, setDepth] = useState(1);
   const [query, setQuery] = useState("");
-  const [eraYear, setEraYear] = useState("");
+  const [eraYear, setEraYear] = useState(validRequestedYear);
   const [panelOpen, setPanelOpen] = useState(false);
   const [graphReady, setGraphReady] = useState(false);
   const [targetId, setTargetId] = useState("");
@@ -263,7 +272,19 @@ export function GraphPage() {
   const safePathFromId = validEntryIds.has(pathFromId) ? pathFromId : "";
   const safePathToId = validEntryIds.has(pathToId) && pathToId !== safePathFromId ? pathToId : "";
 
-  const graphSettings = useGraphSettingsStore();
+  const graphSettings = useGraphSettingsStore(
+    useShallow((state) => ({
+      visibleTypes: state.visibleTypes,
+      showSecrets: state.showSecrets,
+      showOrphans: state.showOrphans,
+      groups: state.groups,
+      nodeRepulsion: state.nodeRepulsion,
+      linkDistance: state.linkDistance,
+      linkElasticity: state.linkElasticity,
+      centerGravity: state.centerGravity,
+      animationDuration: state.animationDuration,
+    })),
+  );
   const {
     visibleTypes,
     showSecrets,
@@ -274,9 +295,20 @@ export function GraphPage() {
     linkElasticity,
     centerGravity,
     animationDuration,
-    nodePositions,
   } = graphSettings;
-  const nodePositionsRef = useRef(nodePositions ?? {});
+  const graphSettingsProp = useMemo<GraphSettingsStore>(() => {
+    const actions = useGraphSettingsStore.getState();
+    return {
+      ...graphSettings,
+      patch: actions.patch,
+      reset: actions.reset,
+      toggleType: actions.toggleType,
+      addGroup: actions.addGroup,
+      updateGroup: actions.updateGroup,
+      removeGroup: actions.removeGroup,
+    };
+  }, [graphSettings]);
+  const nodePositionsRef = useRef(useGraphSettingsStore.getState().nodePositions ?? {});
   const physicsOptionsRef = useRef<GraphPhysicsOptions>({
     centerForce: centerGravity,
     repelForce: nodeRepulsion,
@@ -291,8 +323,22 @@ export function GraphPage() {
   }, [animationDuration]);
 
   useEffect(() => {
-    nodePositionsRef.current = nodePositions ?? {};
-  }, [nodePositions]);
+    nodePositionsRef.current = useGraphSettingsStore.getState().nodePositions ?? {};
+    return useGraphSettingsStore.subscribe((state) => {
+      nodePositionsRef.current = state.nodePositions ?? {};
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!validRequestedYear) return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) setEraYear(validRequestedYear);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [validRequestedYear]);
 
   const year = eraYear === "" ? null : Number(eraYear);
   const projection = useMemo(
@@ -922,7 +968,7 @@ export function GraphPage() {
             setDepth={setDepth}
             eraYear={eraYear}
             setEraYear={setEraYear}
-            settings={graphSettings}
+            settings={graphSettingsProp}
             layoutMode={layoutMode}
             setLayoutMode={runLayout}
             previewPhysics={previewPhysics}
@@ -961,6 +1007,7 @@ export function GraphPage() {
                 setMode("local");
               }}
               open={() => navigate(`/entries/${selected.id}`)}
+              openMap={(url) => navigate(url)}
             />
           </motion.div>
         ) : selectedRelationship ? (
@@ -976,6 +1023,7 @@ export function GraphPage() {
               entries={entries}
               update={(patch) => updateRelationship(selectedRelationship.id, patch)}
               close={() => setSelectedRelationshipId(null)}
+              openMap={(url) => navigate(url)}
               remove={() => {
                 handleDeleteRelationship(selectedRelationship.id);
                 setSelectedRelationshipId(null);
@@ -1457,10 +1505,90 @@ type NodePanelProps = {
   close: () => void;
   focus: () => void;
   open: () => void;
+  openMap: (url: string) => void;
 };
-/** 选中节点的侧边详情面板，展示词条摘要、已有关系列表及快速新建关系表单。 */
+/** 根据词条 ID 查找生成式地图国家/省份、历史快照或地标上的跳转定位。 */
+function findEntryMapTarget(
+  entryId: string,
+  generatedMaps: ReturnType<typeof useMapStore.getState>["generatedMaps"],
+  snapshots: ReturnType<typeof useMapStore.getState>["snapshots"],
+  markers: ReturnType<typeof useMapStore.getState>["markers"],
+): { url: string; isWarzone: boolean } | null {
+  for (const [mapId, gen] of Object.entries(generatedMaps)) {
+    const matchedState = gen.baseStates.find((s) => s.linkedEntryId === entryId);
+    if (matchedState) {
+      const provId = matchedState.capitalProvinceId ?? gen.provinces[0]?.id ?? null;
+      const isWarzone =
+        gen.baseWars.some(
+          (w) => w.active && (w.attackerStateId === matchedState.id || w.defenderStateId === matchedState.id),
+        ) ||
+        Object.values(gen.baseProvinces).some(
+          (p) => p.ownerStateId === matchedState.id && (p.status === "warzone" || p.status === "besieged"),
+        );
+      return {
+        url: `/map?map=${encodeURIComponent(mapId)}${provId ? `&province=${encodeURIComponent(provId)}` : ""}`,
+        isWarzone,
+      };
+    }
+    for (const geom of gen.provinces) {
+      const st = gen.baseProvinces[geom.id];
+      if (st?.linkedEntryIds.includes(entryId)) {
+        return {
+          url: `/map?map=${encodeURIComponent(mapId)}&province=${encodeURIComponent(geom.id)}`,
+          isWarzone: st.status === "warzone" || st.status === "besieged",
+        };
+      }
+    }
+  }
+  for (const snap of snapshots) {
+    const gen = generatedMaps[snap.mapId];
+    if (!gen) continue;
+    const matchedState = snap.states.find((s) => s.linkedEntryId === entryId);
+    if (matchedState) {
+      const provId = matchedState.capitalProvinceId ?? gen.provinces[0]?.id ?? null;
+      const isWarzone =
+        snap.wars.some(
+          (w) => w.active && (w.attackerStateId === matchedState.id || w.defenderStateId === matchedState.id),
+        ) ||
+        Object.values(snap.provinces).some(
+          (p) => p.ownerStateId === matchedState.id && (p.status === "warzone" || p.status === "besieged"),
+        );
+      return {
+        url: `/map?map=${encodeURIComponent(snap.mapId)}&snapshot=${encodeURIComponent(snap.id)}${provId ? `&province=${encodeURIComponent(provId)}` : ""}`,
+        isWarzone,
+      };
+    }
+    for (const geom of gen.provinces) {
+      const st = snap.provinces[geom.id];
+      if (st?.linkedEntryIds.includes(entryId)) {
+        return {
+          url: `/map?map=${encodeURIComponent(snap.mapId)}&snapshot=${encodeURIComponent(snap.id)}&province=${encodeURIComponent(geom.id)}`,
+          isWarzone: st.status === "warzone" || st.status === "besieged",
+        };
+      }
+    }
+  }
+  const marker = markers.find((m) => m.entryIds.includes(entryId));
+  if (marker) {
+    return {
+      url: `/map?map=${encodeURIComponent(marker.mapId)}&marker=${encodeURIComponent(marker.id)}`,
+      isWarzone: false,
+    };
+  }
+  return null;
+}
+
+/** 选中节点的侧边详情面板，展示词条摘要、已有关系列表、地图定位及快速新建关系表单。 */
 function NodePanel(props: NodePanelProps) {
   const { t } = useI18n();
+  const generatedMaps = useMapStore((state) => state.generatedMaps);
+  const snapshots = useMapStore((state) => state.snapshots);
+  const markers = useMapStore((state) => state.markers);
+  const mapTarget = useMemo(
+    () => findEntryMapTarget(props.entry.id, generatedMaps, snapshots, markers),
+    [generatedMaps, markers, props.entry.id, snapshots],
+  );
+
   return (
     <aside className="ws-panel-enter-right absolute bottom-3 left-3 right-3 top-3 z-20 overflow-y-auto rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface-solid)_96%,transparent)] p-4 text-[var(--text)] shadow-2xl backdrop-blur-xl sm:left-auto sm:w-80">
       <div className="flex items-start gap-3">
@@ -1505,6 +1633,16 @@ function NodePanel(props: NodePanelProps) {
           {t("graph.openNote")}
         </button>
       </div>
+      {mapTarget ? (
+        <button
+          type="button"
+          onClick={() => props.openMap(mapTarget.url)}
+          className="ws-button-secondary mt-2 flex h-9 w-full items-center justify-center gap-1.5 rounded-md text-xs font-semibold"
+        >
+          {mapTarget.isWarzone ? <Swords size={13} className="text-red-500" /> : <MapPin size={13} className="text-[var(--accent)]" />}
+          {t("graph.locateOnMap")}
+        </button>
+      ) : null}
       <p className="mt-5 text-[10px] font-semibold uppercase tracking-[.14em] text-[var(--text-faint)]">
         {t("graph.linksCount", { count: props.relationships.length })}
       </p>
@@ -1595,21 +1733,79 @@ function NodePanel(props: NodePanelProps) {
   );
 }
 
-/** 选中关系边的侧边编辑面板，支持修改关系类型、方向、状态、年代与备注。 */
+/** 选中关系边的侧边编辑面板，支持修改关系类型、方向、状态、年代与备注及跳转地图战局。 */
 function RelationshipPanel({
   relationship,
   entries,
   update,
   close,
+  openMap,
   remove,
 }: {
   relationship: EntryRelationship;
   entries: Entry[];
   update: (patch: Partial<EntryRelationship>) => void;
   close: () => void;
+  openMap: (url: string) => void;
   remove: () => void;
 }) {
   const { t } = useI18n();
+  const generatedMaps = useMapStore((state) => state.generatedMaps);
+  const snapshots = useMapStore((state) => state.snapshots);
+
+  const mapSituationUrl = useMemo(() => {
+    const srcId = relationship.sourceEntryId;
+    const dstId = relationship.targetEntryId;
+
+    const findProvinceInBundle = (
+      states: Array<{ linkedEntryId: string | null; capitalProvinceId: string | null }>,
+      provinces: Record<string, { linkedEntryIds: string[] }>,
+      targetEntryId: string,
+    ): string | null => {
+      const stateMatch = states.find((s) => s.linkedEntryId === targetEntryId);
+      if (stateMatch?.capitalProvinceId) return stateMatch.capitalProvinceId;
+      if (stateMatch) return "__state__";
+      for (const [provId, prov] of Object.entries(provinces)) {
+        if (prov.linkedEntryIds.includes(targetEntryId)) return provId;
+      }
+      return null;
+    };
+
+    if (relationship.startYear !== null) {
+      for (const snap of snapshots) {
+        if (snap.year !== relationship.startYear) continue;
+        const srcProv = findProvinceInBundle(snap.states, snap.provinces, srcId);
+        const dstProv = findProvinceInBundle(snap.states, snap.provinces, dstId);
+        if (srcProv || dstProv) {
+          const prov = srcProv && srcProv !== "__state__" ? srcProv : (dstProv && dstProv !== "__state__" ? dstProv : null);
+          return `/map?map=${encodeURIComponent(snap.mapId)}&snapshot=${encodeURIComponent(snap.id)}${prov ? `&province=${encodeURIComponent(prov)}` : ""}`;
+        }
+      }
+    }
+
+    let fallbackUrl: string | null = null;
+    for (const [mapId, gen] of Object.entries(generatedMaps)) {
+      const srcProv = findProvinceInBundle(gen.baseStates, gen.baseProvinces, srcId);
+      const dstProv = findProvinceInBundle(gen.baseStates, gen.baseProvinces, dstId);
+      if (srcProv && dstProv) {
+        const prov = srcProv !== "__state__" ? srcProv : (dstProv !== "__state__" ? dstProv : null);
+        return `/map?map=${encodeURIComponent(mapId)}${prov ? `&province=${encodeURIComponent(prov)}` : ""}`;
+      }
+      if ((srcProv || dstProv) && !fallbackUrl) {
+        const prov = srcProv && srcProv !== "__state__" ? srcProv : (dstProv && dstProv !== "__state__" ? dstProv : null);
+        fallbackUrl = `/map?map=${encodeURIComponent(mapId)}${prov ? `&province=${encodeURIComponent(prov)}` : ""}`;
+      }
+    }
+    for (const snap of snapshots) {
+      const srcProv = findProvinceInBundle(snap.states, snap.provinces, srcId);
+      const dstProv = findProvinceInBundle(snap.states, snap.provinces, dstId);
+      if (srcProv || dstProv) {
+        const prov = srcProv && srcProv !== "__state__" ? srcProv : (dstProv && dstProv !== "__state__" ? dstProv : null);
+        return `/map?map=${encodeURIComponent(snap.mapId)}&snapshot=${encodeURIComponent(snap.id)}${prov ? `&province=${encodeURIComponent(prov)}` : ""}`;
+      }
+    }
+    return fallbackUrl;
+  }, [generatedMaps, relationship.sourceEntryId, relationship.startYear, relationship.targetEntryId, snapshots]);
   const source = entries.find(
     (entry) => entry.id === relationship.sourceEntryId,
   );
@@ -1725,6 +1921,16 @@ function RelationshipPanel({
           />
         </label>
       </div>
+      {mapSituationUrl ? (
+        <button
+          type="button"
+          onClick={() => openMap(mapSituationUrl)}
+          className="ws-button-secondary mt-4 flex h-9 w-full items-center justify-center gap-2 rounded-md text-xs font-semibold"
+        >
+          <Swords size={13} className="text-[var(--accent)]" />
+          {t("graph.viewSituationOnMap")}
+        </button>
+      ) : null}
       <button
         type="button"
         onClick={remove}

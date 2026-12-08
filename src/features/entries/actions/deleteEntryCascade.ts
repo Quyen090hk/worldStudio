@@ -30,10 +30,13 @@ export function deleteEntriesCascade(entryIds: string[], undoLabel?: string) {
     (item) => item.entryId !== null && targetIdSet.has(item.entryId),
   );
   const removedMarkerEntryIds = new Map<string, string[]>();
-  for (const marker of useMapStore.getState().markers) {
+  const mapStateBefore = useMapStore.getState();
+  for (const marker of mapStateBefore.markers) {
     const matched = marker.entryIds.filter((id) => targetIdSet.has(id));
     if (matched.length > 0) removedMarkerEntryIds.set(marker.id, matched);
   }
+  const previousGeneratedMaps = structuredClone(mapStateBefore.generatedMaps);
+  const previousSnapshots = structuredClone(mapStateBefore.snapshots);
   const canvasCards = useCanvasStore.getState().cards.filter(
     (card) => card.kind === "entry" && targetIdSet.has(card.entryId),
   );
@@ -79,6 +82,8 @@ export function deleteEntriesCascade(entryIds: string[], undoLabel?: string) {
         const missing = restoreIds.filter((id) => !marker.entryIds.includes(id));
         return missing.length ? { ...marker, entryIds: [...marker.entryIds, ...missing] } : marker;
       }),
+      generatedMaps: previousGeneratedMaps,
+      snapshots: previousSnapshots,
     }));
     useCanvasStore.setState((state) => {
       const cards = [

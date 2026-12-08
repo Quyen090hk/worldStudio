@@ -8,6 +8,7 @@ import { getInitialLocale, I18nProvider, preloadLocale } from "./shared/i18n";
 import { ThemeProvider } from "./shared/theme/ThemeProvider";
 import { SoftDialogProvider } from "./shared/components/SoftDialogProvider";
 import { clearLegacyBusinessStorage } from "./shared/storage/database";
+import { requestPersistentStorage } from "./shared/storage/storagePersistence";
 import { hydrateWorkspaceStores } from "./features/world/hydrateWorkspaceStores";
 import {
   revealApplication,
@@ -19,9 +20,19 @@ import { loadOptionalFonts } from "./shared/opening/optionalFonts";
 
 clearLegacyBusinessStorage();
 
-/** 在生产构建且浏览器支持时静默注册离线 Service Worker 外壳。 */
+/** 检测当前是否运行在 Tauri 桌面容器内。 */
+function isTauriRuntime() {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+/** 在生产构建且浏览器支持时静默注册离线 Service Worker 外壳（桌面端跳过）。 */
 function registerOfflineShell() {
-  if (!import.meta.env.PROD || typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+  if (
+    isTauriRuntime() ||
+    !import.meta.env.PROD ||
+    typeof navigator === "undefined" ||
+    !("serviceWorker" in navigator)
+  ) {
     return;
   }
   try {
@@ -63,6 +74,7 @@ async function bootstrap() {
     const renderApplication = () => flushSync(() => root.render(application));
     renderApplication();
     revealApplication();
+    void requestPersistentStorage();
     void loadOptionalFonts();
     registerOfflineShell();
   } catch (error) {

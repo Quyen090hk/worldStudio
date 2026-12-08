@@ -512,4 +512,80 @@ describe("sanitizeWorkspaceData", () => {
     expect(sanitized.timeline.items).toEqual([]);
     expect(sanitized.atlas.markers[0].entryIds).toEqual(["entry-1"]);
   });
+
+  it("round-trips and isolates generatedMaps, map historical snapshots, and timeline preview images", () => {
+    const backup = createValidBackup();
+    backup.data.atlas.maps[0].kind = "generated";
+    backup.data.atlas.maps[0].viewStyle = "hybrid";
+    backup.data.atlas.generatedMaps = {
+      "map-1": {
+        config: {
+          seed: "s1",
+          template: "continents",
+          heightSource: "hybrid",
+          width: 1600,
+          height: 900,
+          cellsDesired: 1200,
+          landRatio: 0.38,
+          continentScale: 1,
+          warpStrength: 1,
+          edgeSea: 0.35,
+          islands: 1,
+          coastErosionAmp: 36,
+          stateCount: 5,
+          averageCellsPerProvince: 34,
+          temperatureOffset: 0,
+          precipitation: 100,
+          locale: "zh-CN",
+        },
+        width: 1600,
+        height: 900,
+        provinces: [],
+        rivers: [],
+        baseStates: [],
+        baseProvinces: {},
+        baseWars: [],
+      },
+    };
+    backup.data.atlas.snapshots = [
+      {
+        id: "snap-1",
+        mapId: "map-1",
+        timelineItemId: "tl-1",
+        year: 10,
+        title: "War Outbreak",
+        summary: "Frontline clash",
+        states: [],
+        provinces: {},
+        wars: [],
+        previewDataUrl: "data:image/png;base64,AA==",
+        updatedAt: "2026-07-14T00:00:00.000Z",
+      },
+    ];
+    backup.data.atlas.activeSnapshotByMap = { "map-1": "snap-1" };
+    backup.data.timeline.items.push({
+      id: "tl-1",
+      entryId: null,
+      title: "War Outbreak",
+      startYear: 10,
+      endYear: null,
+      description: "",
+      color: null,
+      mapId: "map-1",
+      mapSnapshotId: "snap-1",
+      previewImageDataUrl: "data:image/png;base64,AA==",
+    });
+
+    const parsed = parseWorkspaceBackup(JSON.stringify(backup));
+    expect(parsed.data.atlas.snapshots?.length).toBe(1);
+    expect(parsed.data.timeline.items[0].previewImageDataUrl).toBe("data:image/png;base64,AA==");
+
+    const isolated = isolateWorkspaceResources(parsed, new Set(["map-1"]), new Set());
+    const remappedId = isolated.data.atlas.maps[0].id;
+    expect(remappedId).not.toBe("map-1");
+    expect(isolated.data.atlas.generatedMaps?.[remappedId]).toBeDefined();
+    expect(isolated.data.atlas.snapshots?.[0].mapId).toBe(remappedId);
+    expect(isolated.data.atlas.activeSnapshotByMap?.[remappedId]).toBe("snap-1");
+    expect(isolated.data.timeline.items[0].mapId).toBe(remappedId);
+  });
 });

@@ -1,10 +1,12 @@
-import { ArrowUpRight, CalendarDays, MapPin, Users } from "lucide-react";
-import { useState } from "react";
+import { ArrowUpRight, CalendarDays, ExternalLink, Globe, Map as MapIcon, MapPin, Swords, Users } from "lucide-react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { useI18n } from "../../../shared/i18n";
 import type { Entry } from "../../entries/types";
+import { useMapStore } from "../../map/stores/useMapStore";
 import type { TimelineItem } from "../../timeline/types";
+import type { WorldRecord } from "../../world/stores/useWorldRegistryStore";
 import type { ManuscriptNode, ManuscriptNodeStatus } from "../types";
 import { SelectMenu } from "../../../shared/components/SelectMenu";
 
@@ -12,7 +14,9 @@ type Props = {
   node: ManuscriptNode;
   entries: Entry[];
   timelineItems: TimelineItem[];
-  onChange: (patch: Partial<Pick<ManuscriptNode, "status" | "povEntryId" | "characterEntryIds" | "locationEntryIds" | "timelineItemIds">>) => void;
+  worlds: WorldRecord[];
+  inheritedWorldId?: string | null;
+  onChange: (patch: Partial<Pick<ManuscriptNode, "status" | "worldId" | "povEntryId" | "characterEntryIds" | "locationEntryIds" | "timelineItemIds">>) => void;
 };
 
 /** 渲染带搜索过滤与勾选切换的关联条目/事件列表组件。 */
@@ -84,8 +88,8 @@ function ToggleList({
   );
 }
 
-/** 渲染手稿节点侧边检查器，管理节点状态、视角人物及关联设定/时间线条目。 */
-export function ManuscriptInspector({ node, entries, timelineItems, onChange }: Props) {
+/** 渲染手稿节点侧边检查器，管理节点绑定世界、状态、视角人物及关联设定/时间线条目。 */
+export function ManuscriptInspector({ node, entries, timelineItems, worlds, inheritedWorldId, onChange }: Props) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const characters = entries.filter((entry) => entry.type === "Character").map((entry) => ({ id: entry.id, label: entry.title }));
@@ -93,11 +97,98 @@ export function ManuscriptInspector({ node, entries, timelineItems, onChange }: 
   const events = timelineItems.map((item) => ({ id: item.id, label: item.title || item.description }));
   const statuses: ManuscriptNodeStatus[] = ["idea", "outline", "draft", "revised", "final"];
   const povEntry = node.povEntryId ? characters.find((entry) => entry.id === node.povEntryId) : null;
+  const maps = useMapStore((state) => state.maps);
+  const generatedMaps = useMapStore((state) => state.generatedMaps);
+  const snapshots = useMapStore((state) => state.snapshots);
 
-  if (node.kind === "volume") return null;
+  const boundMapContext = useMemo(() => {
+    const linkedEvents = timelineItems.filter((item) => node.timelineItemIds.includes(item.id));
+    const snapIds = linkedEvents.map((item) => item.mapSnapshotId).filter((id): id is string => Boolean(id));
+    const activeSnap = snapIds.length ? snapshots.find((s) => s.id === snapIds[0]) ?? null : null;
+    const activeEventWithPreview = linkedEvents.find((item) => Boolean(item.previewImageDataUrl)) ?? null;
+
+    const mapRecord = activeSnap ? maps.find((m) => m.id === activeSnap.mapId) ?? null : null;
+    const gen = activeSnap ? generatedMaps[activeSnap.mapId] ?? null : null;
+    const stageStates = activeSnap?.states ?? gen?.baseStates ?? [];
+    const stageProvinces = activeSnap?.provinces ?? gen?.baseProvinces ?? {};
+    const stageWars = activeSnap?.wars ?? gen?.baseWars ?? [];
+    const warzoneCount = Object.values(stageProvinces).filter(
+      (p) => p.status === "warzone" || p.status === "besieged",
+    ).length;
+
+    const locationStatuses: Array<{
+      mapId: string;
+      provinceId: string;
+      snapshotId: string | null;
+      provinceName: string;
+      ownerName: string | null;
+      status: string;
+      description: string;
+    }> = [];
+
+    if (node.locationEntryIds.length > 0) {
+      const targetEntries = activeSnap && gen
+        ? [[activeSnap.mapId, gen, activeSnap.id, stageStates, stageProvinces] as const]
+        : Object.entries(generatedMaps).map(([mid, g]) => [mid, g, null, g.baseStates, g.baseProvinces] as const);
+
+      for (const [mid, g, sid, sts, provs] of targetEntries) {
+        for (const geom of g.provinces) {
+          const st = provs[geom.id];
+          if (!st) continue;
+          if (st.linkedEntryIds.some((id) => node.locationEntryIds.includes(id))) {
+            const owner = st.ownerStateId ? sts.find((s) => s.id === st.ownerStateId)?.name ?? null : null;
+            locationStatuses.push({
+              mapId: mid,
+              provinceId: geom.id,
+              snapshotId: sid,
+              provinceName: st.name || geom.name,
+              ownerName: owner,
+              status: st.status,
+              description: st.description,
+            });
+          }
+        }
+      }
+    }
+
+    return {
+      snapshot: activeSnap,
+      mapName: mapRecord?.name ?? "",
+      previewSrc: activeSnap?.previewDataUrl ?? activeEventWithPreview?.previewImageDataUrl ?? null,
+      activeWarsCount: stageWars.filter((w) => w.active).length,
+      warzoneCount,
+      locationStatuses,
+    };
+  }, [generatedMaps, maps, node.locationEntryIds, node.timelineItemIds, snapshots, timelineItems]);
+  const inheritedWorld = inheritedWorldId && !node.worldId ? worlds.find((item) => item.id === inheritedWorldId) : null;
+  const unsetWorldLabel = inheritedWorld
+    ? t("manuscript.worldInherited", { name: inheritedWorld.name })
+    : t("manuscript.worldFollowCurrent");
+
   return (
     <aside className="p-4">
       <p className="ws-eyebrow">{t("manuscript.inspector")}</p>
+      <div className="mt-4 block text-xs font-semibold text-[var(--text-faint)]">
+        <span className="inline-flex items-center gap-1.5">
+          <Globe size={12} aria-hidden="true" />
+          {t("manuscript.boundWorld")}
+        </span>
+        <SelectMenu
+          value={node.worldId ?? ""}
+          onChange={(worldId) => onChange({ worldId: worldId || null })}
+          ariaLabel={t("manuscript.boundWorld")}
+          options={[
+            { value: "", label: unsetWorldLabel },
+            ...worlds.map((world) => ({ value: world.id, label: world.name })),
+          ]}
+          className="mt-2 h-10 w-full"
+        />
+        <p className="mt-1.5 text-[11px] font-normal leading-4 text-[var(--text-faint)]">
+          {t("manuscript.boundWorldHint")}
+        </p>
+      </div>
+      {node.kind === "volume" ? null : (
+        <>
       <label className="mt-4 block text-xs font-semibold text-[var(--text-faint)]">
         {t("manuscript.status")}
         <SelectMenu
@@ -176,6 +267,79 @@ export function ManuscriptInspector({ node, entries, timelineItems, onChange }: 
           openLabel={(title) => t("manuscript.openLinked", { title })}
         />
       </details>
+
+      {(boundMapContext.snapshot || boundMapContext.previewSrc || boundMapContext.locationStatuses.length > 0) ? (
+        <details className="mt-3 border-t border-[var(--border)] pt-3" open>
+          <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-semibold">
+            <MapIcon size={14} />{t("manuscript.mapSituation")}
+            {boundMapContext.warzoneCount > 0 ? (
+              <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-bold text-red-500">
+                <Swords size={10} />
+                {boundMapContext.warzoneCount}
+              </span>
+            ) : null}
+          </summary>
+          <div className="mt-2.5 space-y-2">
+            {boundMapContext.previewSrc ? (
+              <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]">
+                <img
+                  src={boundMapContext.previewSrc}
+                  alt={boundMapContext.snapshot?.title ?? node.title}
+                  style={{ aspectRatio: "16 / 9" }}
+                  className="w-full object-cover"
+                />
+                {boundMapContext.snapshot ? (
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-2 text-xs">
+                    <span className="min-w-0 truncate font-semibold text-[var(--text)]">
+                      {boundMapContext.mapName ? `${boundMapContext.mapName} · ` : ""}
+                      {boundMapContext.snapshot.title}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(
+                          `/map?map=${encodeURIComponent(boundMapContext.snapshot!.mapId)}&snapshot=${encodeURIComponent(boundMapContext.snapshot!.id)}`,
+                        )
+                      }
+                      className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--accent-strong)] hover:underline"
+                    >
+                      <ExternalLink size={11} />
+                      {t("common.open")}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {boundMapContext.locationStatuses.map((loc) => (
+              <button
+                key={`${loc.mapId}:${loc.provinceId}`}
+                type="button"
+                onClick={() =>
+                  navigate(
+                    `/map?map=${encodeURIComponent(loc.mapId)}&province=${encodeURIComponent(loc.provinceId)}${loc.snapshotId ? `&snapshot=${encodeURIComponent(loc.snapshotId)}` : ""}`,
+                  )
+                }
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-2.5 text-left text-xs transition hover:border-[var(--accent)]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-semibold text-[var(--text)]">{loc.provinceName}</span>
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${loc.status === "warzone" || loc.status === "besieged" ? "bg-red-500/10 text-red-500" : "bg-[var(--surface-solid)] text-[var(--text-muted)]"}`}>
+                    {t(`map.status.${loc.status}`)}
+                  </span>
+                </div>
+                {loc.ownerName ? (
+                  <p className="mt-0.5 text-xs text-[var(--text-faint)]">{loc.ownerName}</p>
+                ) : null}
+                {loc.description ? (
+                  <p className="mt-1 line-clamp-2 text-xs text-[var(--text-muted)]">{loc.description}</p>
+                ) : null}
+              </button>
+            ))}
+          </div>
+        </details>
+      ) : null}
+        </>
+      )}
     </aside>
   );
 }

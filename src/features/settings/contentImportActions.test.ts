@@ -6,6 +6,7 @@ import { withWorldWorkspaceTransition } from "../world/workspaceActivity";
 const mocks = vi.hoisted(() => ({ world: "origin", persist: vi.fn() }));
 vi.mock("../entries/stores/normalizedEntryStateStorage", () => ({
   normalizedEntryStateStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+  entryPersistStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
   waitForEntryStateWrites: mocks.persist,
 }));
 vi.mock("../world/stores/useWorldRegistryStore", () => ({ useWorldRegistryStore: { getState: () => ({ activeWorldId: mocks.world }) } }));

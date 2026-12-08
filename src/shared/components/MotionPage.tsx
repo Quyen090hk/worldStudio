@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import { m, useReducedMotion } from "motion/react";
 import { pageTransition } from "../motion/presets";
 
 type MotionPageProps = {
@@ -12,13 +12,13 @@ export function MotionPage({ children, className = "" }: MotionPageProps) {
   const reduceMotion = useReducedMotion();
 
   return (
-    <motion.div
+    <m.div
       initial={reduceMotion ? false : pageTransition.initial}
       animate={pageTransition.animate}
       transition={reduceMotion ? { duration: 0 } : pageTransition.transition}
       className={`ws-motion-page ${className}`}
     >
       {children}
-    </motion.div>
+    </m.div>
   );
 }

@@ -188,6 +188,7 @@ export async function createMultiWorldBackup(): Promise<MultiWorldBackup> {
   const rawManuscripts: SharedManuscriptsBackup = {
     items: structuredClone(manuscriptState.manuscripts),
     nodes: structuredClone(manuscriptState.nodes),
+    activeManuscriptId: manuscriptState.activeManuscriptId,
     activeManuscriptByWorld: { ...manuscriptState.activeManuscriptByWorld },
     activeNodeByManuscript: { ...manuscriptState.activeNodeByManuscript },
   };
@@ -302,8 +303,25 @@ export function prepareMultiWorldImport(backup: MultiWorldBackup) {
         items: backup.sharedManuscripts.items.map((manuscript) => ({
           ...structuredClone(manuscript),
           worldId: idMap.get(manuscript.worldId) ?? activeWorldId,
+          ...(manuscript.worldIds
+            ? {
+                worldIds: [
+                  ...new Set(
+                    manuscript.worldIds.map((oldId) => idMap.get(oldId) ?? oldId),
+                  ),
+                ],
+              }
+            : {}),
         })),
-        nodes: structuredClone(backup.sharedManuscripts.nodes),
+        nodes: backup.sharedManuscripts.nodes.map((node) => ({
+          ...structuredClone(node),
+          ...(typeof node.worldId === "string" && node.worldId
+            ? { worldId: idMap.get(node.worldId) ?? activeWorldId }
+            : {}),
+        })),
+        ...(backup.sharedManuscripts.activeManuscriptId
+          ? { activeManuscriptId: backup.sharedManuscripts.activeManuscriptId }
+          : {}),
         activeManuscriptByWorld: Object.fromEntries(
           Object.entries(backup.sharedManuscripts.activeManuscriptByWorld)
             .flatMap(([oldWorldId, manuscriptId]) => {
@@ -338,6 +356,7 @@ export async function restoreMultiWorldBackup(
   const previousManuscripts: SharedManuscriptsBackup = {
     items: structuredClone(manuscriptSnapshot.manuscripts),
     nodes: structuredClone(manuscriptSnapshot.nodes),
+    activeManuscriptId: manuscriptSnapshot.activeManuscriptId,
     activeManuscriptByWorld: { ...manuscriptSnapshot.activeManuscriptByWorld },
     activeNodeByManuscript: { ...manuscriptSnapshot.activeNodeByManuscript },
   };
@@ -355,6 +374,7 @@ export async function restoreMultiWorldBackup(
       useManuscriptStore.setState({
         manuscripts: mergedManuscripts.items,
         nodes: mergedManuscripts.nodes,
+        activeManuscriptId: previousManuscripts.activeManuscriptId || mergedManuscripts.items[0]?.id || "",
         activeManuscriptByWorld: mergedManuscripts.activeManuscriptByWorld,
         activeNodeByManuscript: mergedManuscripts.activeNodeByManuscript,
       });
@@ -376,6 +396,7 @@ export async function restoreMultiWorldBackup(
         useManuscriptStore.setState({
           manuscripts: prepared.sharedManuscripts.items,
           nodes: prepared.sharedManuscripts.nodes,
+          activeManuscriptId: prepared.sharedManuscripts.activeManuscriptId ?? prepared.sharedManuscripts.items[0]?.id ?? "",
           activeManuscriptByWorld: prepared.sharedManuscripts.activeManuscriptByWorld,
           activeNodeByManuscript: prepared.sharedManuscripts.activeNodeByManuscript,
         });
@@ -396,6 +417,7 @@ export async function restoreMultiWorldBackup(
     useManuscriptStore.setState({
       manuscripts: previousManuscripts.items,
       nodes: previousManuscripts.nodes,
+      activeManuscriptId: previousManuscripts.activeManuscriptId ?? "",
       activeManuscriptByWorld: previousManuscripts.activeManuscriptByWorld,
       activeNodeByManuscript: previousManuscripts.activeNodeByManuscript,
     });

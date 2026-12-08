@@ -1,12 +1,14 @@
-import { BookOpen, FileUp, Moon, Sparkles, Sun } from "lucide-react";
+import { BookOpen, Compass, FileUp, Moon, Sparkles, Sun } from "lucide-react";
 import { motion } from "motion/react";
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 
 import { useI18n } from "../../shared/i18n";
 import { LanguageMenu } from "../../shared/components/LanguageMenu";
 import { useSoftDialog } from "../../shared/components/softDialogContext";
+import { useOnboardingTourStore } from "../../shared/onboarding/onboardingTour";
 import { useOpeningQuotes } from "../../shared/opening/useOpeningQuotes";
 import { useTheme } from "../../shared/theme/ThemeContext";
+import { useManuscriptStore } from "../manuscript/stores/useManuscriptStore";
 import {
   MAX_BACKUP_FILE_BYTES,
   parseWorkspaceBackup,
@@ -21,19 +23,35 @@ export function WorldSetupPage() {
   const { quote } = useOpeningQuotes();
   const ThemeIcon = theme === "dark" ? Moon : Sun;
   const fileRef = useRef<HTMLInputElement>(null);
+  const [manuscriptTitle, setManuscriptTitle] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [startWithTour, setStartWithTour] = useState(true);
   const [busy, setBusy] = useState<"create" | "import" | null>(null);
   const [error, setError] = useState("");
 
-  /** 提交新建世界表单并创建初始世界工作区。 */
+  /** 提交新建世界表单并创建初始世界（及可选首部书稿）工作区。 */
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!name.trim() || busy) return;
     setBusy("create");
     setError("");
     try {
-      await createWorld(name, description);
+      const worldId = await createWorld(name, description, { linkToActiveManuscript: false });
+      if (manuscriptTitle.trim()) {
+        const manuscriptStore = useManuscriptStore.getState();
+        const manuscriptId = manuscriptStore.createManuscript(worldId, manuscriptTitle.trim());
+        manuscriptStore.createNode(manuscriptId, null, "chapter", t("manuscript.firstChapter"));
+      }
+      if (startWithTour) {
+        try {
+          if (typeof sessionStorage === "undefined" || sessionStorage.getItem("world-studio-opening-shown") !== "true") {
+            useOnboardingTourStore.getState().openTour(0);
+          }
+        } catch {
+          useOnboardingTourStore.getState().openTour(0);
+        }
+      }
     } catch {
       setError(t("worldSetup.createFailed"));
     } finally {
@@ -111,13 +129,19 @@ export function WorldSetupPage() {
             </div>
           </div>
 
-          <form onSubmit={(event) => void submit(event)} className="p-7 sm:p-10">
+          <form onSubmit={(event) => void submit(event)} className="overflow-y-auto p-7 sm:p-10">
             <h2 className="ws-display text-2xl font-semibold">{t("worldSetup.createTitle")}</h2>
             <p className="mt-2 text-sm leading-6 text-[var(--text-muted)]">{t("worldSetup.createHelp")}</p>
-            <label className="mt-7 block text-xs font-semibold text-[var(--text-muted)]">{t("settings.worldName")}<input autoFocus required value={name} onChange={(event) => setName(event.target.value)} placeholder={t("settings.worldNamePlaceholder")} className="ws-input mt-2 h-12 w-full rounded-xl px-4 text-sm" /></label>
-            <label className="mt-4 block text-xs font-semibold text-[var(--text-muted)]">{t("settings.worldDescription")}<textarea value={description} onChange={(event) => setDescription(event.target.value)} placeholder={t("settings.worldDescriptionPlaceholder")} rows={3} className="ws-input mt-2 w-full resize-none rounded-xl px-4 py-3 text-sm leading-6" /></label>
+            <label className="mt-5 block text-xs font-semibold text-[var(--text-muted)]">{t("worldSetup.manuscriptTitle")}<input value={manuscriptTitle} onChange={(event) => setManuscriptTitle(event.target.value)} placeholder={t("worldSetup.manuscriptPlaceholder")} className="ws-input mt-2 h-11 w-full rounded-xl px-4 text-sm" /></label>
+            <label className="mt-4 block text-xs font-semibold text-[var(--text-muted)]">{t("settings.worldName")}<input autoFocus required value={name} onChange={(event) => setName(event.target.value)} placeholder={t("settings.worldNamePlaceholder")} className="ws-input mt-2 h-11 w-full rounded-xl px-4 text-sm" /></label>
+            <label className="mt-4 block text-xs font-semibold text-[var(--text-muted)]">{t("settings.worldDescription")}<textarea value={description} onChange={(event) => setDescription(event.target.value)} placeholder={t("settings.worldDescriptionPlaceholder")} rows={2} className="ws-input mt-2 w-full resize-none rounded-xl px-4 py-2.5 text-sm leading-6" /></label>
+            <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-[var(--text-muted)]">
+              <input type="checkbox" checked={startWithTour} onChange={(event) => setStartWithTour(event.target.checked)} className="accent-[var(--accent)]" />
+              <Compass size={14} className="text-[var(--accent)]" aria-hidden="true" />
+              <span>{t("worldSetup.enableTour")}</span>
+            </label>
             {error ? <p role="alert" className="mt-4 rounded-xl bg-red-500/10 px-4 py-3 text-xs text-red-600 dark:text-red-300">{error}</p> : null}
-            <button type="submit" disabled={!name.trim() || busy !== null} className="ws-button-primary mt-6 h-12 w-full rounded-xl text-sm font-semibold disabled:opacity-40">{busy === "create" ? t("worldSetup.creating") : t("worldSetup.create")}</button>
+            <button type="submit" disabled={!name.trim() || busy !== null} className="ws-button-primary mt-5 h-12 w-full rounded-xl text-sm font-semibold disabled:opacity-40">{busy === "create" ? t("worldSetup.creating") : t("worldSetup.create")}</button>
             <div className="my-5 flex items-center gap-3 text-[10px] uppercase tracking-[.18em] text-[var(--text-faint)]"><span className="h-px flex-1 bg-[var(--border)]" />{t("worldSetup.or")}<span className="h-px flex-1 bg-[var(--border)]" /></div>
             <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(event) => void importBackup(event)} />
             <button type="button" disabled={busy !== null} onClick={() => fileRef.current?.click()} className="ws-button-secondary flex h-12 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold disabled:opacity-40"><FileUp size={16} />{busy === "import" ? t("settings.importing") : t("worldSetup.import")}</button>

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, BookOpenText, ChevronRight, Download, FileText, FolderOpen, GripVertical, LayoutGrid, Maximize2, Minimize2, PenLine, Pencil, Plus, RotateCcw, ScrollText, Search, Settings2, Sparkles, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, BookOpenText, ChevronRight, Download, FileText, FolderOpen, Globe, GripVertical, LayoutGrid, Maximize2, Minimize2, PenLine, Pencil, Plus, RotateCcw, ScrollText, Search, Settings2, Sparkles, Trash2 } from "lucide-react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -15,6 +15,8 @@ import { passageLabels } from "./passageLabels";
 import { useTimelineStore } from "../timeline/stores/useTimelineStore";
 import { useWorldRegistryStore } from "../world/stores/useWorldRegistryStore";
 import { useWorldStore } from "../world/stores/useWorldStore";
+import { createWorld, switchManuscript, switchWorld } from "../world/worldWorkspace";
+import { getActiveManuscript, getManuscriptWorldIds, resolveNodeWorldId } from "./manuscriptWorlds";
 import { ManuscriptInspector } from "./components/ManuscriptInspector";
 import { ManuscriptWritingPopover } from "./components/ManuscriptWritingPopover";
 import { CreativeFlowPanel } from "./components/CreativeFlowPanel";
@@ -55,19 +57,20 @@ export function ManuscriptPage() {
   const passageText = passageLabels[locale];
   const dialog = useSoftDialog();
   const worldId = useWorldRegistryStore((state) => state.activeWorldId);
+  const worlds = useWorldRegistryStore((state) => state.worlds);
   const world = useWorldStore((state) => state.profile);
-  // Workspace switching restores this store as a unit; worldId remains provenance
-  // for portable imports and does not hide an imported manuscript in its new world.
   const manuscripts = useManuscriptStore((state) => state.manuscripts);
   const nodes = useManuscriptStore((state) => state.nodes);
+  const activeManuscriptId = useManuscriptStore((state) => state.activeManuscriptId);
   const activeManuscriptByWorld = useManuscriptStore((state) => state.activeManuscriptByWorld);
   const activeNodeByManuscript = useManuscriptStore((state) => state.activeNodeByManuscript);
   const createManuscript = useManuscriptStore((state) => state.createManuscript);
   const updateManuscript = useManuscriptStore((state) => state.updateManuscript);
   const deleteManuscript = useManuscriptStore((state) => state.deleteManuscript);
   const createNode = useManuscriptStore((state) => state.createNode);
-  const setActiveManuscript = useManuscriptStore((state) => state.setActiveManuscript);
+  const setCurrentManuscript = useManuscriptStore((state) => state.setCurrentManuscript);
   const setActiveNode = useManuscriptStore((state) => state.setActiveNode);
+  const linkWorldToManuscript = useManuscriptStore((state) => state.linkWorldToManuscript);
   const updateNode = useManuscriptStore((state) => state.updateNode);
   const moveNode = useManuscriptStore((state) => state.moveNode);
   const reorderNode = useManuscriptStore((state) => state.reorderNode);
@@ -92,8 +95,12 @@ export function ManuscriptPage() {
     const target = nodes.find((node) => node.id === requestedNodeId);
     if (!target) return;
     let cancelled = false;
-    setActiveManuscript(worldId, target.manuscriptId);
+    setCurrentManuscript(target.manuscriptId);
     setActiveNode(target.manuscriptId, target.id);
+    const boundWorldId = resolveNodeWorldId(target, nodes.filter((item) => item.manuscriptId === target.manuscriptId));
+    if (boundWorldId && boundWorldId !== worldId && worlds.some((item) => item.id === boundWorldId && !item.archived)) {
+      void switchWorld(boundWorldId);
+    }
     void Promise.resolve().then(() => {
       if (!cancelled) setViewMode("write");
     });
@@ -103,7 +110,7 @@ export function ManuscriptPage() {
       return next;
     }, { replace: true });
     return () => { cancelled = true; };
-  }, [nodes, requestedNodeId, setActiveManuscript, setActiveNode, setSearchParams, worldId]);
+  }, [nodes, requestedNodeId, setActiveNode, setCurrentManuscript, setSearchParams, worldId, worlds]);
   /** 打开当前活动章节的全章创作助手弹层。 */
   function openCreativePanel() {
     if (activeNode) setWritingPopup({ worldId, nodeId: activeNode.id, scope: "chapter", selection: null });
@@ -131,9 +138,57 @@ export function ManuscriptPage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [focusMode, writingPopup]);
 
-  const activeManuscript = manuscripts.find((item) => item.id === activeManuscriptByWorld[worldId]) ?? manuscripts[0] ?? null;
+  const activeManuscript = getActiveManuscript(manuscripts, activeManuscriptId, activeManuscriptByWorld, worldId);
+  const availableWorlds = useMemo(() => worlds.filter((item) => !item.archived), [worlds]);
+  const worldsById = useMemo(() => new Map(availableWorlds.map((item) => [item.id, item])), [availableWorlds]);
+  const manuscriptWorlds = useMemo(() => {
+    if (!activeManuscript) return [];
+    const linked = getManuscriptWorldIds(activeManuscript)
+      .map((id) => worldsById.get(id))
+      .filter((item): item is NonNullable<typeof item> => Boolean(item));
+    return linked.length ? linked : availableWorlds.slice(0, 1);
+  }, [activeManuscript, availableWorlds, worldsById]);
   const manuscriptNodes = useMemo(() => activeManuscript ? nodes.filter((node) => node.manuscriptId === activeManuscript.id).sort((a, b) => a.order - b.order) : [], [activeManuscript, nodes]);
   const activeNode = manuscriptNodes.find((node) => node.id === (activeManuscript ? activeNodeByManuscript[activeManuscript.id] : "")) ?? manuscriptNodes.find((node) => node.kind !== "volume") ?? null;
+  const activeNodeResolvedWorldId = useMemo(() => resolveNodeWorldId(activeNode, manuscriptNodes), [activeNode, manuscriptNodes]);
+
+  /** 选中指定章节或卷节点；若该节点绑定了所属世界，自动切换至对应世界视图。 */
+  function selectNode(node: ManuscriptNode) {
+    if (!activeManuscript) return;
+    setActiveNode(activeManuscript.id, node.id);
+    const boundWorldId = resolveNodeWorldId(node, manuscriptNodes);
+    if (boundWorldId && boundWorldId !== worldId && worldsById.has(boundWorldId)) {
+      void switchWorld(boundWorldId);
+    }
+  }
+
+  /** 更新节点属性；若新指定了世界绑定，同步将其关联进当前书稿并切换至该世界。 */
+  function updateNodeWithWorldSync(
+    nodeId: string,
+    patch: Partial<Pick<ManuscriptNode, "title" | "synopsis" | "content" | "status" | "worldId" | "povEntryId" | "characterEntryIds" | "locationEntryIds" | "timelineItemIds" | "creativeRun" | "selectionRun">>,
+  ) {
+    updateNode(nodeId, patch);
+    if (typeof patch.worldId === "string" && patch.worldId && activeManuscript) {
+      linkWorldToManuscript(activeManuscript.id, patch.worldId);
+      if (patch.worldId !== worldId && worldsById.has(patch.worldId)) {
+        void switchWorld(patch.worldId);
+      }
+    }
+  }
+
+  /** 在当前书稿内新建一个世界并立即关联及切换过去。 */
+  async function addWorldToManuscript() {
+    const name = await dialog.prompt({ message: t("worlds.namePrompt"), confirmLabel: t("common.create") });
+    if (!name?.trim()) return;
+    const description = await dialog.prompt({
+      message: t("worlds.descriptionPrompt"),
+      confirmLabel: t("common.continue"),
+      defaultValue: "",
+      allowEmpty: true,
+    });
+    if (description === null) return;
+    await createWorld(name, description, { linkToActiveManuscript: true });
+  }
   const deletedBranchRoot = deletedBranch?.find((node) => !deletedBranch.some((candidate) => candidate.id === node.parentId));
   const referenceEntries = useMemo(() => entries.map((entry) => ({ id: entry.id, title: entry.title, type: entry.type })), [entries]);
   const totalWords = useMemo(() => manuscriptNodes.reduce(
@@ -213,12 +268,14 @@ export function ManuscriptPage() {
   }
   /** 弹窗提示并重命名当前活动手稿。 */
   async function renameManuscript() {
+    if (!activeManuscript) return;
     const name = await dialog.prompt({ title: t("manuscript.renameWork"), message: t("manuscript.renameWorkPrompt"), defaultValue: activeManuscript.title, placeholder: t("manuscript.titleLabel") });
     if (!name?.trim()) return;
     updateManuscript(activeManuscript.id, { title: name.trim() });
   }
   /** 二次确认后删除当前活动手稿并清理局部交互状态。 */
   async function removeManuscript() {
+    if (!activeManuscript) return;
     if (!await dialog.confirm({ message: t("manuscript.deleteWorkConfirm", { title: activeManuscript.title }), danger: true, confirmLabel: t("common.delete") })) return;
     deleteManuscript(activeManuscript.id);
     setAdding(null); setDeletedBranch(null); setWritingPopup(null);
@@ -231,9 +288,10 @@ export function ManuscriptPage() {
     const siblingIndex = siblings.findIndex((item) => item.id === node.id);
     const collapsed = visibleOutlineIds ? false : collapsedIds.has(node.id);
     const nodeWords = node.wordCount ?? countManuscriptWords(node.content);
+    const boundWorld = node.worldId ? worldsById.get(node.worldId) : undefined;
     return <div key={node.id}>
       <div onDragOver={(event) => { if (draggedNodeId) event.preventDefault(); }} onDrop={(event) => { event.preventDefault(); if (draggedNodeId) reorderNode(draggedNodeId, node.id); setDraggedNodeId(null); }} className={`group flex min-h-10 w-full items-center rounded-xl text-sm transition ${draggedNodeId === node.id ? "opacity-45" : ""} ${activeNode?.id === node.id ? "bg-[var(--accent-soft)] text-[var(--text)]" : "text-[var(--text-muted)] hover:bg-[var(--surface-muted)]"}`} style={{ paddingLeft: `${4 + depth * 18}px` }}>
-        <span draggable onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; setDraggedNodeId(node.id); }} onDragEnd={() => setDraggedNodeId(null)} title={t("manuscript.dragToReorder")} className="cursor-grab p-1 text-[var(--text-faint)] opacity-0 group-hover:opacity-100"><GripVertical size={13} /></span><button type="button" onClick={() => activeManuscript && setActiveNode(activeManuscript.id, node.id)} className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left"><span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: STATUS_DOT_COLORS[node.status] }} aria-hidden="true" /><span className="text-[var(--text-faint)]"><NodeIcon kind={node.kind} /></span><span className="min-w-0 flex-1 truncate font-medium">{node.title}</span></button>{node.kind !== "volume" && nodeWords > 0 ? <span className="mr-1.5 shrink-0 text-[10px] tabular-nums text-[var(--text-faint)]">{nodeWords}</span> : null}
+        <span draggable onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; setDraggedNodeId(node.id); }} onDragEnd={() => setDraggedNodeId(null)} title={t("manuscript.dragToReorder")} className="cursor-grab p-1 text-[var(--text-faint)] opacity-0 group-hover:opacity-100"><GripVertical size={13} /></span><button type="button" onClick={() => selectNode(node)} className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left"><span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: STATUS_DOT_COLORS[node.status] }} aria-hidden="true" /><span className="text-[var(--text-faint)]"><NodeIcon kind={node.kind} /></span><span className="min-w-0 flex-1 truncate font-medium">{node.title}</span></button>{boundWorld ? <span className="mr-1 max-w-20 shrink-0 truncate rounded-full bg-[var(--surface-muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-faint)]">{boundWorld.name}</span> : null}{node.kind !== "volume" && nodeWords > 0 ? <span className="mr-1.5 shrink-0 text-[10px] tabular-nums text-[var(--text-faint)]">{nodeWords}</span> : null}
         <span className="hidden items-center pr-1 group-hover:flex group-focus-within:flex"><button type="button" aria-label={t("manuscript.moveUp")} disabled={siblingIndex === 0} onClick={() => moveNode(node.id, -1)} className="rounded p-1 hover:bg-[var(--surface-solid)] disabled:opacity-25"><ArrowUp size={12} /></button><button type="button" aria-label={t("manuscript.moveDown")} disabled={siblingIndex === siblings.length - 1} onClick={() => moveNode(node.id, 1)} className="rounded p-1 hover:bg-[var(--surface-solid)] disabled:opacity-25"><ArrowDown size={12} /></button></span>{children.length > 0 ? <button type="button" onClick={(event) => { event.stopPropagation(); toggleCollapse(node.id); }} aria-expanded={!collapsed} aria-label={collapsed ? t("manuscript.expandNode") : t("manuscript.collapseNode")} className="mr-1.5 flex items-center gap-1 rounded-md p-1 text-[var(--text-faint)] hover:bg-[var(--surface-solid)] hover:text-[var(--text)]">{collapsed ? <span className="text-[10px] font-semibold tabular-nums">{children.length}</span> : null}<ChevronRight size={13} className={`transition-transform ${collapsed ? "" : "rotate-90"}`} /></button> : node.kind !== "scene" ? <ChevronRight size={13} className="mr-2 text-[var(--text-faint)] opacity-45" /> : null}
       </div>
       {!collapsed ? children.map((child) => renderNode(child, depth + 1)) : null}
@@ -248,7 +306,7 @@ export function ManuscriptPage() {
   const activeNodeWords = activeNode ? (activeNode.wordCount ?? countManuscriptWords(activeNode.content)) : 0;
   const activeReadingMinutes = Math.max(1, Math.ceil(activeNodeWords / 300));
 
-  return <MotionPage className="pb-6 pt-1">{!focusMode ? <ManuscriptEpigraph /> : null}<div className="mb-3 flex flex-wrap items-end justify-between gap-3 pb-3"><div><p className="ws-eyebrow">{t("manuscript.eyebrow")}</p><div className="mt-1 flex items-center gap-1"><SelectMenu value={activeManuscript.id} onChange={(manuscriptId) => { setActiveManuscript(worldId, manuscriptId); setAdding(null); setNodeTitle(""); setWritingPopup(null); }} ariaLabel={t("manuscript.eyebrow")} options={manuscripts.map((item) => ({ value: item.id, label: item.title }))} className="min-w-44 max-w-sm" buttonClassName="border-0 bg-transparent px-1 ws-display text-2xl font-semibold shadow-none" /><button type="button" onClick={() => void renameManuscript()} aria-label={t("manuscript.renameWork")} className="rounded-full p-1.5 text-[var(--text-faint)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"><Pencil size={14} /></button><button type="button" onClick={() => void addManuscript()} aria-label={t("manuscript.newWork")} className="rounded-full p-1.5 text-[var(--text-faint)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"><Plus size={15} /></button></div>{activeManuscript.targetWordCount ? <div className="mt-2 flex items-center gap-2"><span className="h-1 w-36 overflow-hidden rounded-full bg-[var(--surface-muted)]"><span className="block h-full rounded-full bg-[var(--accent)] transition-[width]" style={{ width: `${Math.min(100, totalWords / activeManuscript.targetWordCount * 100)}%` }} /></span><span className="text-[10px] text-[var(--text-faint)]">{Math.round(totalWords / activeManuscript.targetWordCount * 100)}%</span></div> : null}</div><div className="relative flex flex-wrap items-center gap-2"><p className="text-xs tabular-nums text-[var(--text-faint)]">{t("manuscript.totalWords", { count: totalWords })}</p><LayoutGroup id="manuscript-view-mode"><div className="inline-flex rounded-full border border-[var(--border)] bg-[var(--surface-muted)] p-0.5">{([
+  return <MotionPage className="pb-6 pt-1">{!focusMode ? <ManuscriptEpigraph /> : null}<div className="mb-3 flex flex-wrap items-end justify-between gap-3 pb-3"><div><p className="ws-eyebrow">{t("manuscript.eyebrow")}</p><div className="mt-1 flex items-center gap-1"><SelectMenu value={activeManuscript.id} onChange={(manuscriptId) => { void switchManuscript(manuscriptId); setAdding(null); setNodeTitle(""); setWritingPopup(null); }} ariaLabel={t("manuscript.eyebrow")} options={manuscripts.map((item) => ({ value: item.id, label: item.title }))} className="min-w-44 max-w-sm" buttonClassName="border-0 bg-transparent px-1 ws-display text-2xl font-semibold shadow-none" /><button type="button" onClick={() => void renameManuscript()} aria-label={t("manuscript.renameWork")} className="rounded-full p-1.5 text-[var(--text-faint)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"><Pencil size={14} /></button><button type="button" onClick={() => void addManuscript()} aria-label={t("manuscript.newWork")} className="rounded-full p-1.5 text-[var(--text-faint)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"><Plus size={15} /></button></div><div className="mt-2 flex flex-wrap items-center gap-1.5"><span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-faint)]"><Globe size={12} aria-hidden="true" />{t("manuscript.worldsInWork")}</span>{manuscriptWorlds.map((item) => (<button key={item.id} type="button" aria-pressed={item.id === worldId} onClick={() => void switchWorld(item.id)} className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition ${item.id === worldId ? "ws-chip-active border-[var(--accent)] text-[var(--text)]" : "border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text-muted)] hover:text-[var(--text)]"}`}>{item.name}</button>))}<button type="button" onClick={() => void addWorldToManuscript()} aria-label={t("worlds.addToManuscript")} title={t("worlds.addToManuscript")} className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] px-2.5 py-0.5 text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"><Plus size={12} />{t("worlds.addShort")}</button></div>{activeManuscript.targetWordCount ? <div className="mt-2 flex items-center gap-2"><span className="h-1 w-36 overflow-hidden rounded-full bg-[var(--surface-muted)]"><span className="block h-full rounded-full bg-[var(--accent)] transition-[width]" style={{ width: `${Math.min(100, totalWords / activeManuscript.targetWordCount * 100)}%` }} /></span><span className="text-[10px] text-[var(--text-faint)]">{Math.round(totalWords / activeManuscript.targetWordCount * 100)}%</span></div> : null}</div><div className="relative flex flex-wrap items-center gap-2"><p className="text-xs tabular-nums text-[var(--text-faint)]">{t("manuscript.totalWords", { count: totalWords })}</p><LayoutGroup id="manuscript-view-mode"><div className="inline-flex rounded-full border border-[var(--border)] bg-[var(--surface-muted)] p-0.5">{([
       { id: "write" as const, label: t("manuscript.viewWrite"), icon: PenLine },
       { id: "corkboard" as const, label: t("manuscript.viewCorkboard"), icon: LayoutGrid },
     ]).map((mode) => {
@@ -269,6 +327,8 @@ export function ManuscriptPage() {
           {corkboardWindow.visibleItems.map((node, index) => {
             const nodeWords = node.wordCount ?? countManuscriptWords(node.content);
             const povEntry = node.povEntryId ? entriesById.get(node.povEntryId) : undefined;
+            const nodeBoundWorldId = resolveNodeWorldId(node, manuscriptNodes);
+            const nodeBoundWorld = nodeBoundWorldId ? worldsById.get(nodeBoundWorldId) : undefined;
             const selected = activeNode?.id === node.id;
             return <motion.article key={node.id} variants={reduceMotion ? undefined : listItem} className={`ws-card flex flex-col justify-between gap-3 rounded-2xl border p-4 transition-colors ${selected ? "border-[var(--accent)] bg-[var(--surface-solid)]" : "border-[var(--border)] bg-[var(--surface-solid)]"}`}>
               <div>
@@ -276,21 +336,22 @@ export function ManuscriptPage() {
                   <span className="tabular-nums">{String(index + 1).padStart(2, "0")} · {t(`manuscript.kind.${node.kind}`)}</span>
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-muted)] px-2 py-0.5 text-[10px] text-[var(--text-muted)]"><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: STATUS_DOT_COLORS[node.status] }} aria-hidden="true" />{t(`manuscript.status.${node.status}`)}</span>
                 </div>
-                <button type="button" onClick={() => { setActiveNode(activeManuscript.id, node.id); setViewMode("write"); }} className="ws-display mt-2 block w-full truncate text-left text-lg font-semibold text-[var(--text)] hover:text-[var(--accent)]">{node.title}</button>
+                <button type="button" onClick={() => { selectNode(node); setViewMode("write"); }} className="ws-display mt-2 block w-full truncate text-left text-lg font-semibold text-[var(--text)] hover:text-[var(--accent)]">{node.title}</button>
                 <textarea value={node.synopsis} onChange={(event) => updateNode(node.id, { synopsis: event.target.value })} placeholder={t("manuscript.synopsisPlaceholder")} rows={3} aria-label={`${node.title} ${t("manuscript.synopsisLabel")}`} className="ws-input mt-2.5 w-full resize-none rounded-xl px-3 py-2 text-xs leading-relaxed" />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-2.5 text-[11px] text-[var(--text-faint)]">
                 <div className="flex min-w-0 items-center gap-1.5">
+                  {nodeBoundWorld ? <span className="truncate rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 font-medium text-[var(--text-muted)]">{nodeBoundWorld.name}</span> : null}
                   {povEntry ? <span className="truncate rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-medium text-[var(--accent)]">{povEntry.title}</span> : null}
                   <span className="tabular-nums">{t("manuscript.nodeWords", { count: nodeWords })}</span>
                 </div>
-                <button type="button" onClick={() => { setActiveNode(activeManuscript.id, node.id); setViewMode("write"); }} className="shrink-0 font-semibold text-[var(--accent)] hover:text-[var(--accent-strong)]">{t("manuscript.viewWrite")} →</button>
+                <button type="button" onClick={() => { selectNode(node); setViewMode("write"); }} className="shrink-0 font-semibold text-[var(--accent)] hover:text-[var(--accent-strong)]">{t("manuscript.viewWrite")} →</button>
               </div>
             </motion.article>;
           })}
         </motion.div><ProgressiveWindowFooter hasMore={corkboardWindow.hasMore} remainingCount={corkboardWindow.remainingCount} onShowMore={corkboardWindow.showMore} onShowAll={corkboardWindow.showAll} sentinelRef={corkboardWindow.sentinelRef} /></>}
       </main> : <main className={`ws-manuscript-paper min-w-0 px-4 py-5 sm:px-7 lg:px-10 ${focusMode ? "mx-auto w-full max-w-4xl py-8" : ""}`}>{activeNode ? <><header className="mx-auto mb-5 max-w-4xl"><div className="flex flex-wrap items-end justify-between gap-3"><div className="min-w-0 flex-1"><p className="text-xs text-[var(--text-faint)]">{t(`manuscript.kind.${activeNode.kind}`)}</p><input value={activeNode.title} onChange={(event) => updateNode(activeNode.id, { title: event.target.value })} className="ws-display mt-1 w-full border-0 bg-transparent text-3xl font-semibold outline-none" /></div><div className="flex items-center gap-2"><span className="rounded-full bg-[var(--surface-muted)] px-3 py-1.5 text-xs tabular-nums text-[var(--text-faint)]">{t("manuscript.nodeWords", { count: activeNodeWords })}</span>{activeNode.kind !== "volume" && activeNodeWords > 0 ? <span className="rounded-full bg-[var(--surface-muted)] px-3 py-1.5 text-xs tabular-nums text-[var(--text-faint)]">{t("manuscript.readingTime", { minutes: activeReadingMinutes })}</span> : null}</div></div><input value={activeNode.synopsis} onChange={(event) => updateNode(activeNode.id, { synopsis: event.target.value })} placeholder={t("manuscript.synopsisPlaceholder")} className="mt-3 w-full border-0 bg-transparent text-sm text-[var(--text-muted)] outline-none placeholder:text-[var(--text-faint)]" /></header>{activeNode.kind === "volume" ? <div className="mx-auto max-w-4xl border-y border-[var(--border)] py-16 text-center text-sm text-[var(--text-faint)]">{t("manuscript.volumeHint")}</div> : <ManuscriptPassageEditor key={`${worldId}:${activeNode.id}`} node={activeNode} onChange={(content) => updateNode(activeNode.id, { content })} referenceEntries={referenceEntries} onAiAssist={(selection) => setWritingPopup({ worldId, nodeId: activeNode.id, scope: "selection", selection })} />}</> : <div className="flex min-h-[30rem] items-center justify-center text-sm text-[var(--text-faint)]">{t("manuscript.chooseSection")}</div>}</main>}
-      {!focusMode && viewMode === "write" ? (activeNode ? <div className="ws-manuscript-tools min-w-0 border-t border-[var(--border)] xl:border-l xl:border-t-0"><ManuscriptInspector node={activeNode} entries={entries} timelineItems={timelineItems} onChange={(patch) => updateNode(activeNode.id, patch)} />{(activeNode.creativeRun || activeNode.selectionRun) && activeNode.kind !== "volume" ? <div className="flex flex-wrap gap-2 border-t border-[var(--border)] p-4">{activeNode.creativeRun ? <button type="button" onClick={openCreativePanel} className="ws-button-secondary flex items-center gap-2 rounded-full px-3 py-2 text-xs font-semibold"><Sparkles size={13} />{passageText.chapterTitle}</button> : null}{activeNode.selectionRun ? <button type="button" onClick={() => setWritingPopup({ worldId, nodeId: activeNode.id, scope: "selection", selection: null })} className="ws-button-secondary flex items-center gap-2 rounded-full px-3 py-2 text-xs font-semibold"><Sparkles size={13} />{passageText.localResume}</button> : null}</div> : null}</div> : <div className="hidden xl:block" />) : null}
+      {!focusMode && viewMode === "write" ? (activeNode ? <div className="ws-manuscript-tools min-w-0 border-t border-[var(--border)] xl:border-l xl:border-t-0"><ManuscriptInspector node={activeNode} entries={entries} timelineItems={timelineItems} worlds={availableWorlds} inheritedWorldId={activeNode.parentId ? activeNodeResolvedWorldId : null} onChange={(patch) => updateNodeWithWorldSync(activeNode.id, patch)} />{(activeNode.creativeRun || activeNode.selectionRun) && activeNode.kind !== "volume" ? <div className="flex flex-wrap gap-2 border-t border-[var(--border)] p-4">{activeNode.creativeRun ? <button type="button" onClick={openCreativePanel} className="ws-button-secondary flex items-center gap-2 rounded-full px-3 py-2 text-xs font-semibold"><Sparkles size={13} />{passageText.chapterTitle}</button> : null}{activeNode.selectionRun ? <button type="button" onClick={() => setWritingPopup({ worldId, nodeId: activeNode.id, scope: "selection", selection: null })} className="ws-button-secondary flex items-center gap-2 rounded-full px-3 py-2 text-xs font-semibold"><Sparkles size={13} />{passageText.localResume}</button> : null}</div> : null}</div> : <div className="hidden xl:block" />) : null}
       {writingPopup && activeNode && activeNode.kind !== "volume" && writingPopup.nodeId === activeNode.id && writingPopup.worldId === worldId ? <ManuscriptWritingPopover key={worldId + ":" + activeNode.id + ":" + writingPopup.scope} scope={writingPopup.scope} selection={writingPopup.selection} title={activeNode.title} onClose={() => setWritingPopup(null)}><CreativeFlowPanel key={writingPopup.selection ? writingPopup.selection.from + ":" + writingPopup.selection.to + ":" + writingPopup.selection.content : "chapter"} scope={writingPopup.scope} worldId={worldId} world={world} manuscript={activeManuscript} node={activeNode} nodes={manuscriptNodes} entries={entries} timelineItems={timelineItems} textSelection={writingPopup.selection} onClearSelection={() => setWritingPopup(null)} /></ManuscriptWritingPopover> : null}
     </div>
   </MotionPage>;

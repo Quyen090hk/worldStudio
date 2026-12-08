@@ -7,6 +7,8 @@ export type ManuscriptNodeStatus = "idea" | "outline" | "draft" | "revised" | "f
 export type Manuscript = {
   id: string;
   worldId: string;
+  /** 该书稿关联/包含的所有世界 ID 列表（支持多世界共享引用）。 */
+  worldIds?: string[];
   title: string;
   synopsis: string;
   status: ManuscriptStatus;
@@ -20,6 +22,8 @@ export type ManuscriptNode = {
   manuscriptId: string;
   parentId: string | null;
   kind: ManuscriptNodeKind;
+  /** 可选绑定的所属世界 ID（留空则沿用父级或当前工作世界）。 */
+  worldId?: string | null;
   title: string;
   synopsis: string;
   content: string;

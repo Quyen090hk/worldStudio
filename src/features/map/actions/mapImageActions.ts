@@ -2,6 +2,7 @@ import { useWorldRegistryStore } from "../../world/stores/useWorldRegistryStore"
 import { isMapImageReferencedByStoredWorld } from "../../world/worldResourceReferences";
 import { isWorldWorkspaceTransitioning, withWorldWorkspaceOperation } from "../../world/workspaceActivity";
 import { waitForIndexedDbStateWrites } from "../../../shared/storage/database";
+import { useTimelineStore } from "../../timeline/stores/useTimelineStore";
 import { useMapStore } from "../stores/useMapStore";
 import { loadMapImage, removeMapImage, saveMapImage } from "../utils/mapImageStorage";
 
@@ -30,14 +31,32 @@ function mapOwner(mapId: string, signal?: AbortSignal) {
   };
 }
 
-/** 将地图及其图层、标记和连线引用从旧地图 ID 重映射到新地图 ID。 */
+/** 将地图及其图层、标记、连线、生成数据和快照引用从旧地图 ID 重映射到新地图 ID。 */
 function remapMapReferences(fromId: string, toId: string) {
-  useMapStore.setState((state) => ({
-    maps: state.maps.map((map) => map.id === fromId ? { ...map, id: toId } : map),
-    activeMapId: state.activeMapId === fromId ? toId : state.activeMapId,
-    layers: state.layers.map((layer) => layer.mapId === fromId ? { ...layer, mapId: toId } : layer),
-    markers: state.markers.map((marker) => marker.mapId === fromId ? { ...marker, mapId: toId } : marker),
-    connections: state.connections.map((connection) => connection.mapId === fromId ? { ...connection, mapId: toId } : connection),
+  useMapStore.setState((state) => {
+    const nextGeneratedMaps = { ...state.generatedMaps };
+    if (nextGeneratedMaps[fromId]) {
+      nextGeneratedMaps[toId] = nextGeneratedMaps[fromId];
+      delete nextGeneratedMaps[fromId];
+    }
+    const nextActiveSnapshotByMap = { ...state.activeSnapshotByMap };
+    if (fromId in nextActiveSnapshotByMap) {
+      nextActiveSnapshotByMap[toId] = nextActiveSnapshotByMap[fromId];
+      delete nextActiveSnapshotByMap[fromId];
+    }
+    return {
+      maps: state.maps.map((map) => map.id === fromId ? { ...map, id: toId } : map),
+      activeMapId: state.activeMapId === fromId ? toId : state.activeMapId,
+      layers: state.layers.map((layer) => layer.mapId === fromId ? { ...layer, mapId: toId } : layer),
+      markers: state.markers.map((marker) => marker.mapId === fromId ? { ...marker, mapId: toId } : marker),
+      connections: state.connections.map((connection) => connection.mapId === fromId ? { ...connection, mapId: toId } : connection),
+      generatedMaps: nextGeneratedMaps,
+      snapshots: state.snapshots.map((snapshot) => snapshot.mapId === fromId ? { ...snapshot, mapId: toId } : snapshot),
+      activeSnapshotByMap: nextActiveSnapshotByMap,
+    };
+  });
+  useTimelineStore.setState((state) => ({
+    items: state.items.map((item) => item.mapId === fromId ? { ...item, mapId: toId } : item),
   }));
 }
 
@@ -137,7 +156,9 @@ export async function deleteMapWithImage(mapId: string, signal?: AbortSignal) {
           throw new DOMException("Map operation cancelled", "AbortError");
         }
         const before = useMapStore.getState();
+        const beforeTimelineItems = useTimelineStore.getState().items;
         before.deleteMap(mapId);
+        useTimelineStore.getState().clearMapReferences(mapId);
         const after = useMapStore.getState();
         try {
           await waitForIndexedDbStateWrites();
@@ -157,8 +178,18 @@ export async function deleteMapWithImage(mapId: string, signal?: AbortSignal) {
                 layers: restoreRemoved(state.layers, before.layers, after.layers),
                 markers: restoreRemoved(state.markers, before.markers, after.markers),
                 connections: restoreRemoved(state.connections, before.connections, after.connections),
+                generatedMaps: {
+                  ...state.generatedMaps,
+                  ...(before.generatedMaps[mapId] ? { [mapId]: before.generatedMaps[mapId] } : {}),
+                },
+                snapshots: restoreRemoved(state.snapshots, before.snapshots, after.snapshots),
+                activeSnapshotByMap: {
+                  ...state.activeSnapshotByMap,
+                  ...(mapId in before.activeSnapshotByMap ? { [mapId]: before.activeSnapshotByMap[mapId] } : {}),
+                },
                 activeMapId: state.activeMapId === after.activeMapId ? before.activeMapId : state.activeMapId,
               }));
+              useTimelineStore.setState({ items: beforeTimelineItems });
               await waitForIndexedDbStateWrites().catch(() => undefined);
             }
           }

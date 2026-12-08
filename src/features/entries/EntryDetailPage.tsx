@@ -13,6 +13,7 @@ import {
   MapPin,
   Pencil,
   RotateCcw,
+  Swords,
   Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -37,6 +38,7 @@ import { useRelationshipStore } from "../graph/stores/useRelationshipStore";
 import { useMapStore } from "../map/stores/useMapStore";
 import { useTimelineStore } from "../timeline/stores/useTimelineStore";
 import { useCanvasStore } from "../canvas/stores/useCanvasStore";
+import { useManuscriptStore } from "../manuscript/stores/useManuscriptStore";
 import { EntryGallery, EntryHeroMedia } from "./components/EntryMediaView";
 import { EntryPropertiesView } from "./components/EntryPropertiesView";
 import { readEntryDraft, writeEntryDraft } from "./entryDraftStorage";
@@ -100,8 +102,12 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
   const relationships = useRelationshipStore((state) => state.relationships);
   const maps = useMapStore((state) => state.maps);
   const markers = useMapStore((state) => state.markers);
+  const generatedMaps = useMapStore((state) => state.generatedMaps);
+  const snapshots = useMapStore((state) => state.snapshots);
   const timelineItems = useTimelineStore((state) => state.items);
   const canvasCards = useCanvasStore((state) => state.cards);
+  const manuscripts = useManuscriptStore((state) => state.manuscripts);
+  const manuscriptNodes = useManuscriptStore((state) => state.nodes);
 
   const entry = useMemo(
     () => entries.find((item) => item.id === entryId),
@@ -141,6 +147,113 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
       ),
     [canvasCards, entryId],
   );
+  const linkedMapRegions = useMemo(() => {
+    if (!entryId) return [];
+    const results: Array<{
+      key: string;
+      mapId: string;
+      mapName: string;
+      provinceId: string | null;
+      snapshotId: string | null;
+      label: string;
+      isWarzone: boolean;
+    }> = [];
+    const seen = new Set<string>();
+    const mapNames = new Map(maps.map((m) => [m.id, m.name]));
+
+    for (const [mapId, gen] of Object.entries(generatedMaps)) {
+      const mapName = mapNames.get(mapId) ?? t("entry.unknownMap");
+      for (const state of gen.baseStates) {
+        if (state.linkedEntryId === entryId) {
+          const provId = state.capitalProvinceId ?? gen.provinces[0]?.id ?? null;
+          const key = `state:${mapId}:${state.id}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            results.push({ key, mapId, mapName, provinceId: provId, snapshotId: null, label: state.name, isWarzone: false });
+          }
+        }
+      }
+      for (const geom of gen.provinces) {
+        const stage = gen.baseProvinces[geom.id];
+        if (stage?.linkedEntryIds.includes(entryId)) {
+          const key = `prov:${mapId}:${geom.id}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            results.push({
+              key,
+              mapId,
+              mapName,
+              provinceId: geom.id,
+              snapshotId: null,
+              label: stage.name || geom.name,
+              isWarzone: stage.status === "warzone" || stage.status === "besieged",
+            });
+          }
+        }
+      }
+    }
+
+    for (const snap of snapshots) {
+      const gen = generatedMaps[snap.mapId];
+      if (!gen) continue;
+      const mapName = mapNames.get(snap.mapId) ?? t("entry.unknownMap");
+      for (const state of snap.states) {
+        if (state.linkedEntryId === entryId) {
+          const provId = state.capitalProvinceId ?? gen.provinces[0]?.id ?? null;
+          const key = `snap-state:${snap.id}:${state.id}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            results.push({
+              key,
+              mapId: snap.mapId,
+              mapName,
+              provinceId: provId,
+              snapshotId: snap.id,
+              label: `${state.name} (${snap.title})`,
+              isWarzone: false,
+            });
+          }
+        }
+      }
+      for (const geom of gen.provinces) {
+        const stage = snap.provinces[geom.id];
+        if (stage?.linkedEntryIds.includes(entryId)) {
+          const key = `snap-prov:${snap.id}:${geom.id}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            results.push({
+              key,
+              mapId: snap.mapId,
+              mapName,
+              provinceId: geom.id,
+              snapshotId: snap.id,
+              label: `${stage.name || geom.name} (${snap.title})`,
+              isWarzone: stage.status === "warzone" || stage.status === "besieged",
+            });
+          }
+        }
+      }
+    }
+
+    return results;
+  }, [entryId, generatedMaps, maps, snapshots, t]);
+
+  const linkedManuscriptNodes = useMemo(() => {
+    if (!entryId) return [];
+    const msTitleById = new Map(manuscripts.map((m) => [m.id, m.title]));
+    return manuscriptNodes
+      .filter(
+        (node) =>
+          node.povEntryId === entryId ||
+          node.characterEntryIds.includes(entryId) ||
+          node.locationEntryIds.includes(entryId),
+      )
+      .map((node) => ({
+        id: node.id,
+        title: node.title,
+        manuscriptTitle: msTitleById.get(node.manuscriptId) ?? "",
+      }));
+  }, [entryId, manuscriptNodes, manuscripts]);
   const backlinks = useMemo(
     () =>
       entryId
@@ -722,11 +835,22 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
                 {
                   key: "markers",
                   label: t("entry.mapMarkers"),
-                  count: linkedMarkers.length,
+                  count: linkedMarkers.length + linkedMapRegions.length,
                   icon: MapPin,
-                  target: linkedMarkers[0]
-                    ? `/map?map=${linkedMarkers[0].mapId}&marker=${linkedMarkers[0].id}`
-                    : "/map",
+                  target: linkedMapRegions[0]
+                    ? `/map?map=${encodeURIComponent(linkedMapRegions[0].mapId)}${linkedMapRegions[0].provinceId ? `&province=${encodeURIComponent(linkedMapRegions[0].provinceId)}` : ""}${linkedMapRegions[0].snapshotId ? `&snapshot=${encodeURIComponent(linkedMapRegions[0].snapshotId)}` : ""}`
+                    : linkedMarkers[0]
+                      ? `/map?map=${linkedMarkers[0].mapId}&marker=${linkedMarkers[0].id}`
+                      : "/map",
+                },
+                {
+                  key: "manuscript",
+                  label: t("entry.manuscriptSections"),
+                  count: linkedManuscriptNodes.length,
+                  icon: BookOpen,
+                  target: linkedManuscriptNodes[0]
+                    ? `/manuscript?node=${encodeURIComponent(linkedManuscriptNodes[0].id)}`
+                    : "/manuscript",
                 },
                 {
                   key: "timeline",
@@ -761,7 +885,49 @@ function EntryDetailPageContent({ entryId }: { entryId: string | undefined }) {
               ))}
             </div>
 
-            {linkedMarkers.length > 0 ? (
+            {(linkedMapRegions.length > 0 || linkedMarkers.length > 0) ? (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {linkedMapRegions.slice(0, 6).map((region) => (
+                  <button
+                    key={region.key}
+                    type="button"
+                    onClick={() =>
+                      navigate(
+                        `/map?map=${encodeURIComponent(region.mapId)}${region.provinceId ? `&province=${encodeURIComponent(region.provinceId)}` : ""}${region.snapshotId ? `&snapshot=${encodeURIComponent(region.snapshotId)}` : ""}`,
+                      )
+                    }
+                    className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-xs font-medium text-[var(--text)] transition hover:border-[var(--accent)]"
+                  >
+                    {region.isWarzone ? (
+                      <Swords size={11} className="shrink-0 text-red-500" />
+                    ) : (
+                      <MapPin size={11} className="shrink-0 text-[var(--accent)]" />
+                    )}
+                    <span className="truncate">{region.label}</span>
+                  </button>
+                ))}
+                {linkedMapRegions.length < 6 && linkedMarkers.slice(0, 6 - linkedMapRegions.length).map((marker) => (
+                  <button
+                    key={marker.id}
+                    type="button"
+                    onClick={() => navigate(`/map?map=${encodeURIComponent(marker.mapId)}&marker=${encodeURIComponent(marker.id)}`)}
+                    className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-xs font-medium text-[var(--text)] transition hover:border-[var(--accent)]"
+                  >
+                    <MapPin size={11} className="shrink-0 text-[var(--accent)]" />
+                    <span className="truncate">{marker.title}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {linkedMapRegions.length > 0 ? (
+              <p className="mt-4 text-xs leading-5 text-[var(--text-faint)]">
+                {t("entry.firstMapRegion", {
+                  region: linkedMapRegions[0].label,
+                  map: linkedMapRegions[0].mapName,
+                })}
+              </p>
+            ) : linkedMarkers.length > 0 ? (
               <p className="mt-4 text-xs leading-5 text-[var(--text-faint)]">
                 {t("entry.firstMapMarker", {
                   marker: linkedMarkers[0].title,
